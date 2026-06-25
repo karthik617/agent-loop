@@ -117,10 +117,15 @@ export function runTick(
     memory: [], // recall lands in Phase 5
   };
 
+  // The Director wakes the Voice (warm) on the moments that deserve it: an
+  // arrival, or a genuine mood shift. Calm walking stays template-only and free.
+  const moodChanged = mood !== state.mood;
+  const route = arrived || moodChanged ? ["voice"] : [];
+
   const decide: Decide = {
     mood,
     intent,
-    route: [], // Phase 1 is hot-only; warm/cold organs join in Phase 3+
+    route,
     spend: 0,
   };
 

@@ -1,0 +1,1 @@
+ALTER TABLE "tick_event" ADD COLUMN "amended_at" timestamp with time zone;

@@ -26,9 +26,15 @@ type Event = {
     tempC: number | null;
     moon: string;
   };
-  decide: { mood: string; intent: string };
+  decide: { mood: string; intent: string; route: string[] };
   act: { storyTemplate: string; energy: number; movedKm: number };
+  voice: { text: string; model: string; ms: number } | null;
 };
+
+/** The line we show: the LLM voice once it lands, the instant template until then. */
+function lineOf(e: Event): string {
+  return e.voice?.text || e.act.storyTemplate;
+}
 
 const MOOD_EMOJI: Record<string, string> = {
   content: "🙂",
@@ -53,7 +59,12 @@ export default function Home() {
     es.addEventListener("update", (e) => {
       const d = JSON.parse((e as MessageEvent).data);
       if (d.state) setState(d.state);
-      setEvents((prev) => [...prev, ...d.events].slice(-60));
+      setEvents((prev) => {
+        const bySeq = new Map(prev.map((ev) => [ev.seq, ev]));
+        for (const ev of d.events ?? []) bySeq.set(ev.seq, ev);
+        for (const am of d.amendments ?? []) bySeq.set(am.seq, am); // late voice etc.
+        return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-60);
+      });
     });
     es.onerror = () => setConnected(false);
     return () => es.close();
@@ -85,7 +96,13 @@ export default function Home() {
           {latest && (
             <p className="mt-4 text-lg leading-relaxed">
               <span className="mr-2">{MOOD_EMOJI[latest.decide.mood] ?? "•"}</span>
-              {latest.act.storyTemplate}
+              {lineOf(latest)}
+              {latest.voice && (
+                <span className="ml-2 align-middle text-xs text-emerald-400/80">🗣 voice</span>
+              )}
+              {!latest.voice && latest.decide.route?.includes("voice") && (
+                <span className="ml-2 align-middle text-xs text-neutral-500">🗣 …</span>
+              )}
             </p>
           )}
         </section>
@@ -140,7 +157,9 @@ export default function Home() {
             >
               <span className="w-16 shrink-0 text-neutral-500">{e.perceive.partOfDay}</span>
               <span className="w-28 shrink-0 text-neutral-400">{e.perceive.city}</span>
-              <span className="flex-1 text-neutral-200">{e.act.storyTemplate}</span>
+              <span className={`flex-1 ${e.voice ? "text-emerald-100" : "text-neutral-200"}`}>
+                {lineOf(e)}
+              </span>
             </li>
           ))}
         </ul>

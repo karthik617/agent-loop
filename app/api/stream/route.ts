@@ -1,4 +1,10 @@
-import { currentState, recentEvents, eventsSince } from "@/lib/brain/store";
+import {
+  currentState,
+  recentEvents,
+  eventsSince,
+  amendmentsSince,
+  latestAmendmentAt,
+} from "@/lib/brain/store";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +17,7 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const encoder = new TextEncoder();
   let cursor = 0;
+  let amendCursor = new Date(0);
   let closed = false;
 
   const stream = new ReadableStream({
@@ -20,18 +27,29 @@ export async function GET(req: Request) {
         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       };
 
-      const [state, events] = await Promise.all([currentState(), recentEvents(30)]);
+      const [state, events, lastAmend] = await Promise.all([
+        currentState(),
+        recentEvents(30),
+        latestAmendmentAt(),
+      ]);
       cursor = events.at(-1)?.seq ?? 0;
+      amendCursor = lastAmend ?? new Date(0);
       send("snapshot", { state, events });
 
       const tick = async () => {
         if (closed) return;
         try {
-          const fresh = await eventsSince(cursor);
-          if (fresh.length) {
-            cursor = fresh.at(-1)!.seq;
+          const [fresh, amended] = await Promise.all([
+            eventsSince(cursor),
+            amendmentsSince(amendCursor),
+          ]);
+          if (fresh.length) cursor = fresh.at(-1)!.seq;
+          if (amended.length) amendCursor = amended.at(-1)!.amendedAt ?? amendCursor;
+
+          if (fresh.length || amended.length) {
             const state = await currentState();
-            send("update", { state, events: fresh });
+            // amendments re-send full rows so the client merges late organ results by seq
+            send("update", { state, events: fresh, amendments: amended });
           } else {
             send("heartbeat", { t: cursor });
           }

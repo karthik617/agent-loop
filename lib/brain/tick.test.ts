@@ -83,6 +83,27 @@ describe("runTick", () => {
     expect(r.decide.mood).toBe("weary"); // 38°C is punishing
   });
 
+  it("wakes the Voice organ on arrival, stays silent on calm walking (Phase 3)", () => {
+    const arrival = runTick(seed({ progress: 0.99 }), daytime);
+    expect(arrival.decide.route).toContain("voice");
+
+    // a plain walking tick with no mood change must not spend the warm tier
+    const calm = runTick(seed({ mood: "content" }), daytime);
+    expect(calm.decide.intent).toBe("walking");
+    expect(calm.decide.route).toEqual([]);
+  });
+
+  it("wakes the Voice organ when mood shifts (e.g. heat sets in)", () => {
+    const hot: Senses = {
+      weather: { tempC: 39, code: 0, text: "clear sky", notable: true, isDay: true, windKmh: 4 },
+      moon: { phase: "new moon", illumination: 0 },
+    };
+    // previous mood was content; 39°C flips it to weary → a moment worth narrating
+    const r = runTick(seed({ mood: "content" }), daytime, hot);
+    expect(r.decide.mood).toBe("weary");
+    expect(r.decide.route).toContain("voice");
+  });
+
   it("stays calm and weather-silent when nothing is notable", () => {
     const calm: Senses = {
       weather: { tempC: 28, code: 0, text: "clear sky", notable: false, isDay: true, windKmh: 5 },

@@ -27,11 +27,13 @@ export const tickEvent = pgTable("tick_event", {
   perceive: jsonb("perceive").$type<Perceive>().notNull(),
   decide: jsonb("decide").$type<Decide>().notNull(),
   act: jsonb("act").$type<Act>().notNull(),
-  // organs append asynchronously in later phases:
-  voice: jsonb("voice"),
+  // organs append asynchronously (Phase 3+); amendedAt advances on each append
+  // so the SSE can push late organ results back to already-emitted events.
+  voice: jsonb("voice").$type<Voice>(),
   eyes: jsonb("eyes"),
   hands: jsonb("hands"),
   dreams: jsonb("dreams"),
+  amendedAt: timestamp("amended_at", { withTimezone: true }),
 });
 
 export const worldState = pgTable("world_state", {
@@ -75,6 +77,13 @@ export interface Act {
   energy: number;
   wallet: number;
   storyTemplate: string; // the instant, no-LLM line
+}
+
+/** Warm-tier organ result (Phase 3): the LLM-narrated line, attached late. */
+export interface Voice {
+  text: string;
+  model: string;
+  ms: number; // generation latency
 }
 
 export type WorldStateRow = typeof worldState.$inferSelect;
