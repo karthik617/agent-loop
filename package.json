@@ -9,7 +9,11 @@
     "lint": "eslint",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
-    "db:bootstrap": "tsx scripts/db-bootstrap.mts",
+    "db:bootstrap": "tsx --env-file-if-exists=.env scripts/db-bootstrap.mts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.mts",
+    "db:setup": "npm run db:bootstrap && npm run db:migrate",
+    "worker": "tsx --env-file-if-exists=.env worker/index.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "bash scripts/e2e.sh"

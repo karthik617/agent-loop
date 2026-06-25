@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { env } from "@/lib/env";
+import { env } from "../env";
+import * as schema from "./schema";
 
 /**
  * A single shared postgres.js connection pool. The brain (worker) and the web
@@ -11,7 +12,7 @@ const globalForDb = globalThis as unknown as { _sql?: ReturnType<typeof postgres
 export const sql = globalForDb._sql ?? postgres(env.databaseUrl(), { max: 10 });
 if (process.env.NODE_ENV !== "production") globalForDb._sql = sql;
 
-export const db = drizzle(sql);
+export const db = drizzle(sql, { schema });
 
 /** Liveness probe used by /api/health. Returns whether pgvector is installed. */
 export async function dbHealth(): Promise<{ ok: boolean; vector: boolean }> {

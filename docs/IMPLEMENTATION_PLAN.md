@@ -51,11 +51,13 @@ Next.js+TS app, Postgres+pgvector (Docker compose), Drizzle wired, Ollama client
 `/api/health`. Models pulled: `llama3.2:3b`, `qwen2.5:7b`, `nomic-embed-text`.
 **E2E:** `/api/health` returns `{ok:true}` with DB+pgvector+Ollama+required models — **passing**.
 
-## Phase 1 — Core loop (hot tier only — the liveness illusion)
-`tick_event` append-only table. Worker runs `perceive→decide→act` with **templates only** (no LLM).
-Director routing as code. Route of waypoints; Elango advances; baseline energy/wallet. Live UI
-dashboard (SSE) with current state + scrolling event feed.
-**E2E:** ticks fire ~30–60s, events appended, UI live-updates; nothing on critical path >200ms.
+## Phase 1 — Core loop (hot tier only — the liveness illusion) ✅
+`tick_event` append-only table + singleton `world_state`. Standalone **worker** (`worker/index.ts`)
+runs `perceive→decide→act` with **templates only** (no LLM), on an accelerated in-world clock.
+Real Tamil Nadu waypoint route (`lib/journey`), energy decay, night rest. Live UI dashboard with
+SVG route map + SSE story feed (`/api/stream`, `/api/state`).
+**E2E:** worker burst → 24 events, **maxHot≈0ms** (<200ms budget), 342km, 7 cities, dashboard
+renders — **passing**. (Harness now kills the dev-server process group on teardown.)
 
 ## Phase 2 — Perceive (real signals)
 Open-Meteo weather by current coords; computed sunrise/sunset/moon/partOfDay; city naming per waypoint.
