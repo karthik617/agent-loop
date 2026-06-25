@@ -59,9 +59,12 @@ SVG route map + SSE story feed (`/api/stream`, `/api/state`).
 **E2E:** worker burst → 24 events, **maxHot≈0ms** (<200ms budget), 342km, 7 cities, dashboard
 renders — **passing**. (Harness now kills the dev-server process group on teardown.)
 
-## Phase 2 — Perceive (real signals)
-Open-Meteo weather by current coords; computed sunrise/sunset/moon/partOfDay; city naming per waypoint.
-**E2E:** real weather + sky reflected in events/UI; Phase 1 still green.
+## Phase 2 — Perceive (real signals) ✅
+Real Open-Meteo weather by current coords (`lib/perceive/weather.ts`, cached + time-bounded, graceful
+null), computed moon phase (`lib/perceive/sky.ts`). Senses threaded into the pure tick → `perceive`
+gains `weather`/`tempC`/`moon`; heat flips mood to weary; notable weather adds a grounded aside.
+`MOCK_WEATHER` env makes it deterministic for tests. Dashboard shows weather + moon.
+**E2E:** senses fold into perceive, aside spoken — **passing**. Live Open-Meteo verified.
 
 ## Phase 3 — Warm tier: Voice (Ollama, streamed)
 DECIDE emits intent + `route:["voice"]`; async fan-out narrates notable ticks via Ollama; text streams

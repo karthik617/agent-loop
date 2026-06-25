@@ -35,7 +35,9 @@ pass "database up, pgvector enabled, migrations applied"
 say "Worker — bounded tick burst"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
+# MOCK_WEATHER keeps the burst deterministic (no Open-Meteo dependency in CI).
+MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 MOCK_WEATHER=thunderstorm:38 \
+  npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
   || { cat /tmp/elango-e2e-worker.log; fail "worker run failed"; }
 pass "worker produced ticks"
 
@@ -94,5 +96,26 @@ say "Phase 1 — / dashboard renders"
 HTML="$(curl -s "${BASE}/")"
 echo "$HTML" | grep -q "Elango" || fail "dashboard did not render Elango"
 pass "Phase 1 dashboard OK"
+
+# ========================================================================
+# PHASE 2 — perceive (real weather + sky)
+# ========================================================================
+say "Phase 2 — real senses fold into perceive"
+BODY="$(curl -s "${BASE}/api/state")"
+node -e '
+  const r = JSON.parse(process.argv[1]);
+  const evs = r.events ?? [];
+  if (!evs.length) { console.error("no events"); process.exit(1); }
+  if (!evs.every(e => typeof e.perceive.moon === "string" && e.perceive.moon !== "unknown"))
+    { console.error("moon phase missing"); process.exit(1); }
+  if (!evs.every(e => e.perceive.weather === "thunderstorm"))
+    { console.error("weather not threaded"); process.exit(1); }
+  if (!evs.every(e => e.perceive.tempC === 38))
+    { console.error("temperature not threaded"); process.exit(1); }
+  if (!evs.some(e => /Thunder/.test(e.act.storyTemplate)))
+    { console.error("weather aside never spoken"); process.exit(1); }
+  console.log(`  weather+temp+moon (${evs[0].perceive.moon}) threaded; aside spoken`);
+' "$BODY" || fail "Phase 2 perceive check failed"
+pass "Phase 2 perceive OK"
 
 say "ALL E2E CHECKS PASSED"

@@ -57,7 +57,9 @@ export interface Perceive {
   lon: number;
   city: string;
   partOfDay: string;
-  weather: string | null; // real values arrive in Phase 2
+  weather: string | null; // real Open-Meteo label (Phase 2)
+  tempC: number | null; // real temperature (Phase 2)
+  moon: string; // computed moon phase (Phase 2)
   memory: string[]; // recalled facts — populated in Phase 5
 }
 
