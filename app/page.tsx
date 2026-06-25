@@ -1,65 +1,197 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { ROUTE } from "@/lib/journey/route";
+
+type State = {
+  city: string;
+  mood: string;
+  energy: number;
+  wallet: number;
+  totalKm: number;
+  tickCount: number;
+  lat: number;
+  lon: number;
+};
+
+type Event = {
+  seq: number;
+  ts: string;
+  perceive: { city: string; partOfDay: string; lat: number; lon: number };
+  decide: { mood: string; intent: string };
+  act: { storyTemplate: string; energy: number; movedKm: number };
+};
+
+const MOOD_EMOJI: Record<string, string> = {
+  content: "🙂",
+  delighted: "😄",
+  weary: "😮‍💨",
+  sleepy: "😴",
+};
 
 export default function Home() {
+  const [state, setState] = useState<State | null>(null);
+  const [events, setEvents] = useState<Event[]>([]);
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    const es = new EventSource("/api/stream");
+    es.addEventListener("open", () => setConnected(true));
+    es.addEventListener("snapshot", (e) => {
+      const d = JSON.parse((e as MessageEvent).data);
+      setState(d.state);
+      setEvents(d.events);
+    });
+    es.addEventListener("update", (e) => {
+      const d = JSON.parse((e as MessageEvent).data);
+      if (d.state) setState(d.state);
+      setEvents((prev) => [...prev, ...d.events].slice(-60));
+    });
+    es.onerror = () => setConnected(false);
+    return () => es.close();
+  }, []);
+
+  const feed = useMemo(() => [...events].reverse(), [events]);
+  const latest = feed[0];
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
+    <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 text-neutral-100">
+      <header className="mb-6 flex items-baseline justify-between">
+        <h1 className="text-3xl font-bold tracking-tight">
+          Elango <span className="text-neutral-500">· live</span>
+        </h1>
+        <span
+          className={`flex items-center gap-2 text-xs ${connected ? "text-emerald-400" : "text-neutral-500"}`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-neutral-600"}`}
+          />
+          {connected ? "connected" : "offline"}
+        </span>
+      </header>
+
+      <div className="grid gap-5 md:grid-cols-[1fr_320px]">
+        {/* map + current line */}
+        <section className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-4">
+          <RouteMap pos={state} />
+          {latest && (
+            <p className="mt-4 text-lg leading-relaxed">
+              <span className="mr-2">{MOOD_EMOJI[latest.decide.mood] ?? "•"}</span>
+              {latest.act.storyTemplate}
+            </p>
+          )}
+        </section>
+
+        {/* stats */}
+        <section className="space-y-3">
+          <Stat label="Where" value={state?.city ?? "—"} />
+          <Stat
+            label="Mood"
+            value={`${MOOD_EMOJI[state?.mood ?? ""] ?? ""} ${state?.mood ?? "—"}`}
+          />
+          <div className="rounded-lg border border-neutral-800 bg-neutral-900/60 p-3">
+            <div className="mb-1 flex justify-between text-xs text-neutral-400">
+              <span>Energy</span>
+              <span>{state ? Math.round(state.energy) : 0}%</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-neutral-800">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all"
+                style={{ width: `${state?.energy ?? 0}%` }}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Stat label="Distance" value={`${state ? Math.round(state.totalKm) : 0} km`} />
+            <Stat label="Ticks" value={`${state?.tickCount ?? 0}`} />
+          </div>
+        </section>
+      </div>
+
+      {/* feed */}
+      <section className="mt-6">
+        <h2 className="mb-2 text-xs font-semibold uppercase tracking-widest text-neutral-500">
+          Story feed
+        </h2>
+        <ul className="space-y-1.5">
+          {feed.map((e) => (
+            <li
+              key={e.seq}
+              className="flex gap-3 rounded-lg border border-neutral-800/60 bg-neutral-900/40 px-3 py-2 text-sm"
             >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+              <span className="w-16 shrink-0 text-neutral-500">{e.perceive.partOfDay}</span>
+              <span className="w-28 shrink-0 text-neutral-400">{e.perceive.city}</span>
+              <span className="flex-1 text-neutral-200">{e.act.storyTemplate}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-neutral-800 bg-neutral-900/60 p-3">
+      <div className="text-xs text-neutral-400">{label}</div>
+      <div className="text-lg font-medium">{value}</div>
     </div>
+  );
+}
+
+/** Tiny SVG map of the route with Elango's current position. */
+function RouteMap({ pos }: { pos: State | null }) {
+  const W = 600;
+  const H = 320;
+  const pad = 24;
+  const bounds = useMemo(
+    () =>
+      ROUTE.reduce(
+        (b, w) => ({
+          minLat: Math.min(b.minLat, w.lat),
+          maxLat: Math.max(b.maxLat, w.lat),
+          minLon: Math.min(b.minLon, w.lon),
+          maxLon: Math.max(b.maxLon, w.lon),
+        }),
+        { minLat: 90, maxLat: -90, minLon: 180, maxLon: -180 },
+      ),
+    [],
+  );
+
+  const project = (lat: number, lon: number) => {
+    const x = pad + ((lon - bounds.minLon) / (bounds.maxLon - bounds.minLon)) * (W - 2 * pad);
+    const y = pad + ((bounds.maxLat - lat) / (bounds.maxLat - bounds.minLat)) * (H - 2 * pad);
+    return { x, y };
+  };
+
+  const pts = ROUTE.map((w) => project(w.lat, w.lon));
+  const me = pos ? project(pos.lat, pos.lon) : null;
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Elango's route">
+      <polyline
+        points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
+        fill="none"
+        stroke="#3f3f46"
+        strokeWidth={2}
+        strokeDasharray="4 4"
+      />
+      {ROUTE.map((w, i) => (
+        <g key={w.name}>
+          <circle cx={pts[i].x} cy={pts[i].y} r={3.5} fill="#71717a" />
+          <text x={pts[i].x + 6} y={pts[i].y + 3} fontSize={9} fill="#a1a1aa">
+            {w.name}
+          </text>
+        </g>
+      ))}
+      {me && (
+        <g>
+          <circle cx={me.x} cy={me.y} r={8} fill="#10b981" opacity={0.25}>
+            <animate attributeName="r" values="8;14;8" dur="2s" repeatCount="indefinite" />
+          </circle>
+          <circle cx={me.x} cy={me.y} r={5} fill="#10b981" />
+        </g>
+      )}
+    </svg>
   );
 }

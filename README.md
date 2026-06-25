@@ -17,11 +17,20 @@ memory & relationships, emergent events). See [`docs/IMPLEMENTATION_PLAN.md`](do
 cp .env.example .env        # defaults work for local dev
 npm install
 npm run db:up               # Postgres + pgvector via Docker (host port 5433)
-npm run db:bootstrap        # enable the pgvector extension
-npm run dev                 # http://localhost:3000
+npm run db:setup            # enable pgvector + apply migrations
 ```
 
-Health probe: `GET /api/health` → `{ ok, db, ollama }`.
+Then run the two processes (separate terminals):
+
+```bash
+npm run worker              # Elango's brain — the always-on tick loop
+npm run dev                 # the dashboard → http://localhost:3000
+```
+
+Useful worker env: `TICK_MS` (interval), `WORLD_MIN_PER_TICK` (in-world time per tick),
+`MAX_TICKS` (stop after N — for demos/tests).
+
+Endpoints: `GET /api/health` · `GET /api/state` · `GET /api/stream` (SSE).
 
 ## Testing
 

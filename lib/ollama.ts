@@ -1,5 +1,5 @@
 import { Ollama } from "ollama";
-import { env } from "@/lib/env";
+import { env } from "./env";
 
 /** Shared Ollama client (local, CPU). */
 export const ollama = new Ollama({ host: env.ollamaHost() });

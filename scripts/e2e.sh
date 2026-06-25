@@ -9,7 +9,9 @@ BASE="http://localhost:${PORT}"
 SERVER_PID=""
 
 cleanup() {
-  [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+  # SERVER_PID is a session/group leader (started via setsid); kill the whole
+  # group so the `next` child dies too — otherwise it holds the port.
+  [ -n "$SERVER_PID" ] && kill -- -"$SERVER_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -26,11 +28,20 @@ for i in $(seq 1 30); do
   [ "$i" = 30 ] && fail "Postgres did not become ready"
 done
 npm run -s db:bootstrap
-pass "database up, pgvector enabled"
+npm run -s db:migrate
+pass "database up, pgvector enabled, migrations applied"
+
+# --- brain: run a bounded burst of ticks (Phase 1) -----------------------
+say "Worker — bounded tick burst"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
+  || { cat /tmp/elango-e2e-worker.log; fail "worker run failed"; }
+pass "worker produced ticks"
 
 # --- app server ----------------------------------------------------------
 say "Next.js server"
-npm run -s dev -- -p "$PORT" >/tmp/elango-e2e-server.log 2>&1 &
+setsid npm run -s dev -- -p "$PORT" >/tmp/elango-e2e-server.log 2>&1 &
 SERVER_PID=$!
 for i in $(seq 1 60); do
   if curl -sf "${BASE}/api/health" >/dev/null 2>&1; then break; fi
@@ -53,5 +64,35 @@ node -e '
   if (!r.ok)            { console.error("overall not ok"); process.exit(1); }
 ' "$BODY" || fail "health check failed"
 pass "Phase 0 health OK"
+
+# ========================================================================
+# PHASE 1 — core loop (hot tier only)
+# ========================================================================
+say "Phase 1 — /api/state (loop + hot-path budget)"
+BODY="$(curl -s "${BASE}/api/state")"
+node -e '
+  const r = JSON.parse(process.argv[1]);
+  const evs = r.events ?? [];
+  if (evs.length < 20)              { console.error("too few events:", evs.length); process.exit(1); }
+  // hot path must always clear the 200ms liveness budget
+  const maxHot = Math.max(...evs.map(e => e.hotMs ?? 0));
+  if (maxHot >= 200)                { console.error("hot path too slow:", maxHot); process.exit(1); }
+  // events are append-only & ordered
+  for (let i = 1; i < evs.length; i++)
+    if (evs[i].seq <= evs[i-1].seq) { console.error("seq not increasing"); process.exit(1); }
+  // the journey actually moved and visited more than the start city
+  if (!(r.state?.totalKm > 0))      { console.error("did not travel"); process.exit(1); }
+  const cities = new Set(evs.map(e => e.perceive.city));
+  if (cities.size < 2)              { console.error("only one city seen"); process.exit(1); }
+  // every event carries a non-empty hot story line (no LLM on the path)
+  if (!evs.every(e => e.act?.storyTemplate?.length > 0)) { console.error("missing story line"); process.exit(1); }
+  console.log(`  ${evs.length} events · maxHot=${maxHot}ms · ${r.state.totalKm.toFixed(0)}km · cities=${cities.size}`);
+' "$BODY" || fail "Phase 1 state check failed"
+pass "Phase 1 core loop OK"
+
+say "Phase 1 — / dashboard renders"
+HTML="$(curl -s "${BASE}/")"
+echo "$HTML" | grep -q "Elango" || fail "dashboard did not render Elango"
+pass "Phase 1 dashboard OK"
 
 say "ALL E2E CHECKS PASSED"
