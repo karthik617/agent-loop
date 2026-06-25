@@ -82,10 +82,12 @@ as a voice organ result — so it broadcasts to every viewer through the shared 
 distinctly. `GET /api/session` bootstraps the cookie.
 **E2E:** warmup + session cookie + late reply on the shared feed — **passing**.
 
-## Phase 5 — Memory: episodic + semantic recall
-pgvector. Recall: embed query → top-k semantic facts → rank (relevance×recency×salience) → inject into
-voice context. Extract semantic facts from episodes.
-**E2E:** he references a previously-visited place/fact in a reply when relevant. Prior green.
+## Phase 5 — Memory: episodic + semantic recall ✅
+`semantic_fact` table with `vector(768)` + HNSW cosine index (migration 0002). `lib/memory`: `embed`
+(nomic-embed-text), `rememberFact` (deduped), `recall` (embed → nearest-by-cosine → rank by
+similarity×salience×recency). Worker distils a place fact on each arrival. Chat route recalls facts
+and injects them into `perceive.memory` + the reply prompt. Dashboard shows 🧠 recalled facts.
+**E2E:** competing facts seeded; a morning-drink question ranks "filter coffee" first — **passing**.
 
 ## Phase 6 — Memory: relationships + sleep pass
 `person` table (bond, deeds, summary, embedded notes). Nightly consolidation job: episodes→facts,

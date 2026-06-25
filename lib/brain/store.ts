@@ -56,7 +56,7 @@ export async function commitTick(result: TickResult, hotMs: number): Promise<Tic
  * Does NOT advance world_state. The real reply attaches later as a voice organ
  * result (Phase 3 mechanism), so it broadcasts to every viewer via the SSE feed.
  */
-export async function appendChat(stim: ChatStimulus): Promise<TickEventRow> {
+export async function appendChat(stim: ChatStimulus, memory: string[] = []): Promise<TickEventRow> {
   const state = await currentState();
   const perceive: Perceive = {
     lat: state?.lat ?? 0,
@@ -66,7 +66,7 @@ export async function appendChat(stim: ChatStimulus): Promise<TickEventRow> {
     weather: null,
     tempC: null,
     moon: "",
-    memory: [],
+    memory,
     chat: stim,
   };
   const decide: Decide = {

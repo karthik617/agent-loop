@@ -22,6 +22,8 @@ import { runTick, type Senses } from "../lib/brain/tick";
 import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
 import { narrate } from "../lib/organs/voice";
+import { rememberFact } from "../lib/memory/facts";
+import { ROUTE } from "../lib/journey/route";
 
 loadEnv();
 
@@ -68,6 +70,18 @@ async function main() {
       `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} @ ${result.perceive.city} ` +
         `e=${result.act.energy} w=${result.perceive.weather ?? "n/a"} route=[${result.decide.route}] hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
+
+    // ---- memory: distil a place fact on arrival (async, embedded for recall) ----
+    if (result.decide.intent === "arriving") {
+      const wp = ROUTE.find((w) => w.name === result.perceive.city);
+      const factText = wp
+        ? `Elango visited ${wp.name} — ${wp.note}`
+        : `Elango passed through ${result.perceive.city}`;
+      const fact = rememberFact({ subject: "place", text: factText, salience: 0.6, sourceSeq: event.seq })
+        .catch(() => false)
+        .finally(() => inflight.delete(fact));
+      inflight.add(fact);
+    }
 
     // ---- warm tier: fan out the Voice organ asynchronously (off the hot path) ----
     if (result.decide.route.includes("voice") && voiceCount < VOICE_LIMIT) {

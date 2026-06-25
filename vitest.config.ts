@@ -10,5 +10,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["lib/**/*.test.ts", "tests/**/*.test.ts"],
+    // postgres.js connects lazily, so a dummy URL lets db-importing modules load
+    // for pure-function tests without ever opening a socket.
+    env: { DATABASE_URL: "postgres://elango:elango@localhost:5433/elango" },
   },
 });
