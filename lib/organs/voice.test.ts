@@ -1,0 +1,59 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import type { TickResult } from "../brain/tick";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.resetModules();
+});
+
+const result: TickResult = {
+  perceive: {
+    lat: 9.9,
+    lon: 78.1,
+    city: "Madurai",
+    partOfDay: "evening",
+    weather: "thunderstorm",
+    tempC: 30,
+    moon: "full moon",
+    memory: [],
+  },
+  decide: { mood: "delighted", intent: "arriving", route: ["voice"], spend: 0 },
+  act: { movedKm: 12, energy: 80, wallet: 0, storyTemplate: "Reached Madurai!" },
+  next: {} as TickResult["next"],
+};
+
+async function* gen(parts: string[]) {
+  for (const p of parts) yield { response: p };
+}
+
+describe("narrate", () => {
+  it("streams Ollama tokens into a cleaned voice line", async () => {
+    vi.doMock("../ollama", () => ({
+      ollama: { generate: async () => gen(['"Aiyo, ', "Madurai ", 'at last, machan."']) },
+    }));
+    const { narrate } = await import("./voice");
+    const v = await narrate(result);
+    expect(v).not.toBeNull();
+    expect(v!.text).toBe("Aiyo, Madurai at last, machan."); // quotes/whitespace cleaned
+    expect(v!.model).toBeTruthy();
+    expect(typeof v!.ms).toBe("number");
+  });
+
+  it("degrades to null when Ollama fails (template line stands)", async () => {
+    vi.doMock("../ollama", () => ({
+      ollama: {
+        generate: async () => {
+          throw new Error("ECONNREFUSED");
+        },
+      },
+    }));
+    const { narrate } = await import("./voice");
+    expect(await narrate(result)).toBeNull();
+  });
+
+  it("returns null on empty generation", async () => {
+    vi.doMock("../ollama", () => ({ ollama: { generate: async () => gen(["  "]) } }));
+    const { narrate } = await import("./voice");
+    expect(await narrate(result)).toBeNull();
+  });
+});

@@ -66,11 +66,13 @@ gains `weather`/`tempC`/`moon`; heat flips mood to weary; notable weather adds a
 `MOCK_WEATHER` env makes it deterministic for tests. Dashboard shows weather + moon.
 **E2E:** senses fold into perceive, aside spoken — **passing**. Live Open-Meteo verified.
 
-## Phase 3 — Warm tier: Voice (Ollama, streamed)
-DECIDE emits intent + `route:["voice"]`; async fan-out narrates notable ticks via Ollama; text streams
-and attaches to the live event after the instant template. Timeout → keep template line.
-**E2E:** notable arrival gets streamed LLM narration arriving late; hot template still instant; Ollama
-down → degrades to template. Prior green.
+## Phase 3 — Warm tier: Voice (Ollama, streamed) ✅
+Director sets `decide.route=["voice"]` on arrivals + mood shifts. Worker fans out the Voice organ
+(`lib/organs/voice.ts`) asynchronously, off the hot timer; Ollama (`llama3.2:3b`) streams, the cleaned
+line attaches to the event via `amended_at`; SSE pushes amendments back to already-emitted events.
+Timeout/Ollama-down → null, template stands. `VOICE_LIMIT` caps calls.
+**E2E:** voice attaches late (~6s) keeping the hot template; Ollama-down keeps the loop ticking with
+0 voice — **passing**.
 
 ## Phase 4 — Viewer chat + identity
 Anonymous durable session id (cookie) + handle. Chat: instant warmup line (hot) then streamed voice

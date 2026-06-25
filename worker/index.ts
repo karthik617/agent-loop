@@ -17,10 +17,11 @@
 import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
 import { sql } from "../lib/db";
-import { getOrInitWorldState, commitTick } from "../lib/brain/store";
+import { getOrInitWorldState, commitTick, attachVoice } from "../lib/brain/store";
 import { runTick, type Senses } from "../lib/brain/tick";
 import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
+import { narrate } from "../lib/organs/voice";
 
 loadEnv();
 
@@ -28,9 +29,14 @@ const TICK_MS = Number(process.env.TICK_MS ?? 8000);
 const MAX_TICKS = process.env.MAX_TICKS ? Number(process.env.MAX_TICKS) : Infinity;
 const WORLD_START_HOUR = Number(process.env.WORLD_START_HOUR ?? 6);
 const WORLD_MIN_PER_TICK = Number(process.env.WORLD_MIN_PER_TICK ?? 20);
+const VOICE_LIMIT = process.env.VOICE_LIMIT ? Number(process.env.VOICE_LIMIT) : Infinity;
 
 let running = true;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// async warm-tier work in flight — drained before shutdown so it isn't cut off
+const inflight = new Set<Promise<unknown>>();
+let voiceCount = 0;
 
 /** Deterministic in-world time for a given tick number. */
 export function worldClock(tickCount: number): Date {
@@ -60,12 +66,31 @@ async function main() {
     n += 1;
     console.log(
       `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} @ ${result.perceive.city} ` +
-        `e=${result.act.energy} w=${result.perceive.weather ?? "n/a"} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
+        `e=${result.act.energy} w=${result.perceive.weather ?? "n/a"} route=[${result.decide.route}] hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
+
+    // ---- warm tier: fan out the Voice organ asynchronously (off the hot path) ----
+    if (result.decide.route.includes("voice") && voiceCount < VOICE_LIMIT) {
+      voiceCount += 1;
+      const job = narrate(result)
+        .then(async (voice) => {
+          if (voice) {
+            await attachVoice(event.seq, voice);
+            console.log(`[worker]   ↳ voice ${event.seq} (${voice.ms}ms): ${voice.text}`);
+          }
+        })
+        .catch(() => {})
+        .finally(() => inflight.delete(job));
+      inflight.add(job);
+    }
 
     if (n < MAX_TICKS) await sleep(TICK_MS);
   }
 
+  if (inflight.size) {
+    console.log(`[worker] draining ${inflight.size} voice job(s)…`);
+    await Promise.allSettled([...inflight]);
+  }
   console.log(`[worker] stopped after ${n} ticks`);
   await sql.end();
   process.exit(0);

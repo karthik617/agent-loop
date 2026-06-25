@@ -1,6 +1,12 @@
-import { eq, desc, gt } from "drizzle-orm";
+import { eq, desc, gt, isNotNull } from "drizzle-orm";
 import { db } from "../db";
-import { worldState, tickEvent, type WorldStateRow, type TickEventRow } from "../db/schema";
+import {
+  worldState,
+  tickEvent,
+  type WorldStateRow,
+  type TickEventRow,
+  type Voice,
+} from "../db/schema";
 import { ROUTE } from "../journey/route";
 import type { TickResult } from "./tick";
 
@@ -38,6 +44,35 @@ export async function commitTick(result: TickResult, hotMs: number): Promise<Tic
     .where(eq(worldState.id, SINGLETON));
 
   return event;
+}
+
+/** Attach the warm-tier voice result to an already-emitted event (organ append). */
+export async function attachVoice(seq: number, voice: Voice): Promise<void> {
+  await db
+    .update(tickEvent)
+    .set({ voice, amendedAt: new Date() })
+    .where(eq(tickEvent.seq, seq));
+}
+
+/** Events whose organs were appended after `since` — for the SSE to push late. */
+export async function amendmentsSince(since: Date, limit = 50): Promise<TickEventRow[]> {
+  return db
+    .select()
+    .from(tickEvent)
+    .where(gt(tickEvent.amendedAt, since))
+    .orderBy(tickEvent.amendedAt)
+    .limit(limit);
+}
+
+/** Most recent amendment time — the SSE's starting cursor. */
+export async function latestAmendmentAt(): Promise<Date | null> {
+  const rows = await db
+    .select({ amendedAt: tickEvent.amendedAt })
+    .from(tickEvent)
+    .where(isNotNull(tickEvent.amendedAt))
+    .orderBy(desc(tickEvent.amendedAt))
+    .limit(1);
+  return rows[0]?.amendedAt ?? null;
 }
 
 export async function recentEvents(limit = 30): Promise<TickEventRow[]> {

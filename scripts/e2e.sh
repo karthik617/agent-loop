@@ -36,8 +36,9 @@ say "Worker — bounded tick burst"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 # MOCK_WEATHER keeps the burst deterministic (no Open-Meteo dependency in CI).
+# VOICE_LIMIT caps real Ollama calls so the burst stays fast.
 MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 MOCK_WEATHER=thunderstorm:38 \
-  npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
+  VOICE_LIMIT=2 npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
   || { cat /tmp/elango-e2e-worker.log; fail "worker run failed"; }
 pass "worker produced ticks"
 
@@ -117,5 +118,35 @@ node -e '
   console.log(`  weather+temp+moon (${evs[0].perceive.moon}) threaded; aside spoken`);
 ' "$BODY" || fail "Phase 2 perceive check failed"
 pass "Phase 2 perceive OK"
+
+# ========================================================================
+# PHASE 3 — warm tier: Voice (Ollama, attached late)
+# ========================================================================
+say "Phase 3 — Voice attaches off the hot path (Ollama)"
+BODY="$(curl -s "${BASE}/api/state")"
+node -e '
+  const r = JSON.parse(process.argv[1]);
+  const voiced = (r.events ?? []).filter(e => e.voice && e.voice.text && e.voice.text.length > 0);
+  if (!voiced.length)                              { console.error("no voice attached"); process.exit(1); }
+  if (!voiced.every(e => typeof e.voice.ms === "number")) { console.error("voice latency missing"); process.exit(1); }
+  // the warm result attaches WITHOUT removing the instant hot template
+  if (!voiced.every(e => e.act.storyTemplate?.length > 0)) { console.error("hot template lost"); process.exit(1); }
+  if (!voiced.every(e => e.decide.route.includes("voice")))  { console.error("voiced event was not routed"); process.exit(1); }
+  console.log(`  ${voiced.length} voiced · e.g. "${voiced[0].voice.text.slice(0,56)}…" (${voiced[0].voice.ms}ms)`);
+' "$BODY" || fail "Phase 3 voice check failed"
+pass "Phase 3 Voice OK"
+
+say "Phase 3 — graceful degradation (Ollama unreachable)"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+OLLAMA_HOST="http://127.0.0.1:1" VOICE_TIMEOUT_MS=3000 MOCK_WEATHER=thunderstorm:38 \
+  MAX_TICKS=3 TICK_MS=20 WORLD_START_HOUR=10 VOICE_LIMIT=3 \
+  npm run -s worker >/tmp/elango-e2e-degrade.log 2>&1 \
+  || { cat /tmp/elango-e2e-degrade.log; fail "degraded worker crashed"; }
+EVTS=$(docker compose exec -T db psql -U elango -d elango -tA -c "SELECT count(*) FROM tick_event;")
+VOICED=$(docker compose exec -T db psql -U elango -d elango -tA -c "SELECT count(*) FROM tick_event WHERE voice IS NOT NULL;")
+[ "$EVTS" -ge 3 ] || fail "loop did not keep ticking with Ollama down (events=$EVTS)"
+[ "$VOICED" = "0" ] || fail "voice should be null when Ollama is down (voiced=$VOICED)"
+pass "degradation OK — $EVTS ticks, template lines stood, 0 voice"
 
 say "ALL E2E CHECKS PASSED"
