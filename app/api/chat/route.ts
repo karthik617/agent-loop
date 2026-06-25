@@ -2,6 +2,7 @@ import { NextResponse, after } from "next/server";
 import { ensureSession, sanitizeHandle } from "@/lib/identity";
 import { appendChat, attachVoice, currentState } from "@/lib/brain/store";
 import { replyToChat } from "@/lib/organs/voice";
+import { recall } from "@/lib/memory/recall";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,7 +21,10 @@ export async function POST(req: Request) {
 
   const sessionId = await ensureSession();
   const handle = sanitizeHandle(body.handle);
-  const event = await appendChat({ sessionId, handle, message });
+
+  // recall relevant facts so the reply is grounded in real shared history
+  const memory = (await recall(message, 4)).map((f) => f.text);
+  const event = await appendChat({ sessionId, handle, message }, memory);
   const state = await currentState();
 
   after(async () => {
@@ -29,6 +33,7 @@ export async function POST(req: Request) {
       message,
       city: state?.city,
       mood: state?.mood,
+      memory,
     });
     if (voice) await attachVoice(event.seq, voice);
   });

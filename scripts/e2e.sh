@@ -189,4 +189,31 @@ curl -s "${BASE}/api/state" | node -e '
 echo "  reply: ${REPLY:0:64}…"
 pass "Phase 4 chat OK"
 
+# ========================================================================
+# PHASE 5 — semantic memory + recall (pgvector)
+# ========================================================================
+say "Phase 5 — recall grounds the reply"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE semantic_fact RESTART IDENTITY;" >/dev/null
+TSX="./node_modules/.bin/tsx --env-file-if-exists=.env"
+$TSX scripts/seed-fact.mts self "Elango's favourite drink is strong filter coffee" 0.8 >/dev/null \
+  || fail "seed fact failed (embedding?)"
+$TSX scripts/seed-fact.mts self "Elango is a little afraid of deep water" 0.8 >/dev/null \
+  || fail "seed fact 2 failed"
+RESP="$(curl -s -b "$JAR" -X POST "${BASE}/api/chat" \
+  -H 'content-type: application/json' \
+  -d '{"text":"what do you like to drink in the mornings, machan?","handle":"ravi"}')"
+SEQ="$(node -e 'const r=JSON.parse(process.argv[1]); if(!r.seq){process.exit(1)}; console.log(r.seq)' "$RESP")" \
+  || fail "recall chat POST failed: $RESP"
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const e = (r.events || []).find((e) => e.seq == process.argv[1]);
+  if (!e)                       { console.error("chat event missing"); process.exit(1); }
+  const mem = e.perceive.memory || [];
+  if (!mem.length)              { console.error("nothing recalled"); process.exit(1); }
+  if (!/filter coffee/i.test(mem[0])) { console.error("wrong fact ranked first:", mem); process.exit(1); }
+  console.log(`  recalled (top): ${mem[0]}`);
+' "$SEQ" || fail "Phase 5 recall check failed"
+pass "Phase 5 recall OK"
+
 say "ALL E2E CHECKS PASSED"

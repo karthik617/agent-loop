@@ -26,6 +26,7 @@ type Event = {
     weather: string | null;
     tempC: number | null;
     moon: string;
+    memory?: string[];
     chat?: { handle: string; message: string; sessionId: string };
   };
   decide: { mood: string; intent: string; route: string[] };
@@ -216,6 +217,11 @@ export default function Home() {
                   ↳ {lineOf(e)}
                   {!e.voice && <span className="ml-1 text-neutral-500">🗣 …</span>}
                 </div>
+                {e.perceive.memory && e.perceive.memory.length > 0 && (
+                  <div className="mt-1 text-xs text-amber-300/70">
+                    🧠 {e.perceive.memory.join(" · ")}
+                  </div>
+                )}
               </li>
             ) : (
               <li

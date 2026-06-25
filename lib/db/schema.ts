@@ -17,7 +17,11 @@ import {
   integer,
   doublePrecision,
   real,
+  vector,
+  index,
 } from "drizzle-orm/pg-core";
+
+export const EMBED_DIM = 768; // nomic-embed-text
 
 export const tickEvent = pgTable("tick_event", {
   seq: bigserial("seq", { mode: "number" }).primaryKey(),
@@ -51,6 +55,28 @@ export const worldState = pgTable("world_state", {
   startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/**
+ * Distilled knowledge (spec 02). One row per fact, with an embedding for recall.
+ * Phase 5 writes place facts as Elango travels; Phase 6's sleep pass consolidates
+ * episodes into more of these and decays salience.
+ */
+export const semanticFact = pgTable(
+  "semantic_fact",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    subject: text("subject").notNull(), // place | self | topic | person
+    text: text("text").notNull(),
+    salience: real("salience").notNull().default(0.5),
+    embedding: vector("embedding", { dimensions: EMBED_DIM }).notNull(),
+    sourceSeq: integer("source_seq"), // the tick_event it came from, if any
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("semantic_fact_emb_idx").using("hnsw", t.embedding.op("vector_cosine_ops"))],
+);
+
+export type SemanticFactRow = typeof semanticFact.$inferSelect;
 
 // ---- jsonb payload shapes (mirror spec 01's TickEvent) --------------------
 
