@@ -46,10 +46,10 @@ Embeddings: `nomic-embed-text` + **pgvector**. Future GPU box upgrades cold orga
 
 ---
 
-## Phase 0 — Foundation & infra
-Next.js+TS app, Postgres+pgvector (Docker compose), Drizzle migrations, Ollama client lib, env config,
-`/api/health`. Pull models: `llama3.2:3b`, `nomic-embed-text`.
-**E2E:** `/api/health` returns DB ok + Ollama ok + models present; app boots.
+## Phase 0 — Foundation & infra ✅
+Next.js+TS app, Postgres+pgvector (Docker compose), Drizzle wired, Ollama client lib, env config,
+`/api/health`. Models pulled: `llama3.2:3b`, `qwen2.5:7b`, `nomic-embed-text`.
+**E2E:** `/api/health` returns `{ok:true}` with DB+pgvector+Ollama+required models — **passing**.
 
 ## Phase 1 — Core loop (hot tier only — the liveness illusion)
 `tick_event` append-only table. Worker runs `perceive→decide→act` with **templates only** (no LLM).
