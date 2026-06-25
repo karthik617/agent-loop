@@ -32,22 +32,28 @@ export async function narrate(result: TickResult): Promise<Voice | null> {
   return generate(promptFor(result));
 }
 
-/** Reply to a viewer's chat message in Elango's voice. */
+/** Reply to a viewer's chat message in Elango's voice, grounded in who they are. */
 export async function replyToChat(opts: {
   handle: string;
   message: string;
   city?: string;
   mood?: string;
   memory?: string[];
+  bond?: string;
+  personSummary?: string;
+  returning?: boolean;
 }): Promise<Voice | null> {
   const here = opts.city ? ` You're near ${opts.city}` : " You're on the road";
   const mood = opts.mood ? `, feeling ${opts.mood}` : "";
   const recall =
-    opts.memory && opts.memory.length
-      ? ` You remember: ${opts.memory.join("; ")}.`
-      : "";
+    opts.memory && opts.memory.length ? ` You remember: ${opts.memory.join("; ")}.` : "";
+  const who = opts.bond ? ` ${opts.handle} is a ${opts.bond} to you.` : "";
+  const profile = opts.personSummary ? ` What you know about them: ${opts.personSummary}.` : "";
+  const back = opts.returning
+    ? ` They haven't visited in a while — welcome them back warmly by name.`
+    : "";
   const prompt =
-    `A viewer named ${opts.handle} says to you: "${opts.message}".${here}${mood}.${recall} ` +
+    `A viewer named ${opts.handle} says to you: "${opts.message}".${here}${mood}.${who}${profile}${recall}${back} ` +
     `Reply directly to ${opts.handle} in your own voice, warm and brief.`;
   return generate(prompt);
 }

@@ -216,4 +216,42 @@ curl -s "${BASE}/api/state" | node -e '
 ' "$SEQ" || fail "Phase 5 recall check failed"
 pass "Phase 5 recall OK"
 
+# ========================================================================
+# PHASE 6 — relationships + the sleep pass
+# ========================================================================
+say "Phase 6 — a profile builds across chats"
+JAR6=/tmp/elango-e2e-cookies6.txt
+rm -f "$JAR6"
+psql() { docker compose exec -T db psql -U elango -d elango -tA -c "$1"; }
+psql "DELETE FROM person WHERE handle='deepa';" >/dev/null  # clean slate (person persists across runs)
+for msg in "Hi machan, I'm Deepa from Madurai" "Do you like temple festivals?" "Stay safe on the road!"; do
+  curl -s -c "$JAR6" -b "$JAR6" -X POST "${BASE}/api/chat" \
+    -H 'content-type: application/json' \
+    -d "$(node -e 'console.log(JSON.stringify({text:process.argv[1],handle:"deepa"}))' "$msg")" >/dev/null
+done
+CHATS="$(psql "SELECT (deeds->>'chats')::int FROM person WHERE handle='deepa';")"
+BOND="$(psql "SELECT bond FROM person WHERE handle='deepa';")"
+[ "$CHATS" -ge 3 ] || fail "profile did not count chats (got '$CHATS')"
+[ "$BOND" = "friend" ] || fail "bond should be friend after 3 chats (got '$BOND')"
+pass "profile built — deepa: $CHATS chats, bond=$BOND"
+
+say "Phase 6 — sleep pass: diary + profile summary + decay"
+$TSX scripts/sleep.mts >/tmp/elango-e2e-sleep.log 2>&1 || { cat /tmp/elango-e2e-sleep.log; fail "sleep pass crashed"; }
+cat /tmp/elango-e2e-sleep.log
+DIARY="$(psql "SELECT count(*) FROM diary;")"
+SUMLEN="$(psql "SELECT length(summary) FROM person WHERE handle='deepa';")"
+[ "$DIARY" -ge 1 ] || fail "no diary entry written"
+[ "${SUMLEN:-0}" -ge 1 ] || fail "person summary not refreshed"
+pass "sleep pass OK — $DIARY diary entr(y/ies), summary refreshed (${SUMLEN} chars)"
+
+say "Phase 6 — 'missed you' on a returning viewer"
+psql "UPDATE person SET last_seen = now() - interval '3 days' WHERE handle='deepa';" >/dev/null
+RESP="$(curl -s -c "$JAR6" -b "$JAR6" -X POST "${BASE}/api/chat" \
+  -H 'content-type: application/json' -d '{"text":"Machan, I am back!","handle":"deepa"}')"
+node -e '
+  const r = JSON.parse(process.argv[1]);
+  if (r.returning !== true) { console.error("expected returning=true, got", r.returning); process.exit(1); }
+' "$RESP" || fail "returning flag not set for long-absent viewer"
+pass "Phase 6 relationships OK — returning viewer recognised"
+
 say "ALL E2E CHECKS PASSED"
