@@ -149,4 +149,44 @@ VOICED=$(docker compose exec -T db psql -U elango -d elango -tA -c "SELECT count
 [ "$VOICED" = "0" ] || fail "voice should be null when Ollama is down (voiced=$VOICED)"
 pass "degradation OK — $EVTS ticks, template lines stood, 0 voice"
 
+# ========================================================================
+# PHASE 4 — viewer chat + durable identity
+# ========================================================================
+say "Phase 4 — chat: session cookie + instant warmup + late reply"
+JAR=/tmp/elango-e2e-cookies.txt
+rm -f "$JAR"
+RESP="$(curl -s -c "$JAR" -X POST "${BASE}/api/chat" \
+  -H 'content-type: application/json' \
+  -d '{"text":"Machan, what are you eating today?","handle":"arjun"}')"
+SEQ="$(node -e '
+  const r = JSON.parse(process.argv[1]);
+  if (!r.seq || !r.warmup) { console.error("no seq/warmup"); process.exit(1); }
+  if (r.handle !== "arjun") { console.error("handle not echoed"); process.exit(1); }
+  console.log(r.seq);
+' "$RESP")" || fail "chat POST failed: $RESP"
+grep -q elango_sid "$JAR" || fail "session cookie not set"
+pass "warmup returned (seq=$SEQ), session cookie set"
+
+say "Phase 4 — reply attaches to the shared feed"
+for i in $(seq 1 30); do
+  REPLY="$(curl -s "${BASE}/api/state" | node -e '
+    const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const e = (r.events || []).find((e) => e.seq == process.argv[1]);
+    process.stdout.write(e && e.voice && e.voice.text ? e.voice.text : "");
+  ' "$SEQ")"
+  [ -n "$REPLY" ] && break
+  sleep 1
+  [ "$i" = 30 ] && fail "chat reply never attached"
+done
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const e = (r.events || []).find((e) => e.seq == process.argv[1]);
+  if (!e || e.kind !== "chat")          { console.error("chat event missing/mis-kinded"); process.exit(1); }
+  if (e.perceive.chat?.handle !== "arjun") { console.error("handle not recorded"); process.exit(1); }
+  if (!e.perceive.chat?.message)        { console.error("message not recorded"); process.exit(1); }
+  if (!e.perceive.chat?.sessionId)      { console.error("session not recorded"); process.exit(1); }
+' "$SEQ" || fail "chat event check failed"
+echo "  reply: ${REPLY:0:64}…"
+pass "Phase 4 chat OK"
+
 say "ALL E2E CHECKS PASSED"

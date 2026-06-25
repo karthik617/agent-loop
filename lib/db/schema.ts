@@ -63,6 +63,14 @@ export interface Perceive {
   tempC: number | null; // real temperature (Phase 2)
   moon: string; // computed moon phase (Phase 2)
   memory: string[]; // recalled facts — populated in Phase 5
+  chat?: ChatStimulus; // present on kind="chat" events (Phase 4)
+}
+
+/** A viewer message Elango is reacting to. */
+export interface ChatStimulus {
+  sessionId: string;
+  handle: string;
+  message: string;
 }
 
 export interface Decide {
