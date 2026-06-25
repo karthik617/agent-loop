@@ -27,7 +27,33 @@ function promptFor(r: TickResult): string {
   return `${where}${weather} It's ${p.partOfDay}, and you feel ${r.decide.mood}. Say something in your own voice about this moment.`;
 }
 
+/** Narrate a world tick (warm tier). */
 export async function narrate(result: TickResult): Promise<Voice | null> {
+  return generate(promptFor(result));
+}
+
+/** Reply to a viewer's chat message in Elango's voice. */
+export async function replyToChat(opts: {
+  handle: string;
+  message: string;
+  city?: string;
+  mood?: string;
+  memory?: string[];
+}): Promise<Voice | null> {
+  const here = opts.city ? ` You're near ${opts.city}` : " You're on the road";
+  const mood = opts.mood ? `, feeling ${opts.mood}` : "";
+  const recall =
+    opts.memory && opts.memory.length
+      ? ` You remember: ${opts.memory.join("; ")}.`
+      : "";
+  const prompt =
+    `A viewer named ${opts.handle} says to you: "${opts.message}".${here}${mood}.${recall} ` +
+    `Reply directly to ${opts.handle} in your own voice, warm and brief.`;
+  return generate(prompt);
+}
+
+/** Shared streamed-generation core: prompt → cleaned Voice, or null on failure. */
+async function generate(prompt: string): Promise<Voice | null> {
   const model = env.voiceModel();
   const started = Date.now();
   try {
@@ -35,7 +61,7 @@ export async function narrate(result: TickResult): Promise<Voice | null> {
       ollama.generate({
         model,
         system: SYSTEM,
-        prompt: promptFor(result),
+        prompt,
         stream: true,
         options: { num_predict: 80, temperature: 0.8, top_p: 0.9 },
       }),

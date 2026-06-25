@@ -6,9 +6,14 @@ import {
   type WorldStateRow,
   type TickEventRow,
   type Voice,
+  type Perceive,
+  type Decide,
+  type Act,
+  type ChatStimulus,
 } from "../db/schema";
 import { ROUTE } from "../journey/route";
 import type { TickResult } from "./tick";
+import { warmupLine } from "./templates";
 
 const SINGLETON = 1;
 
@@ -43,6 +48,43 @@ export async function commitTick(result: TickResult, hotMs: number): Promise<Tic
     .set({ ...result.next, updatedAt: new Date() })
     .where(eq(worldState.id, SINGLETON));
 
+  return event;
+}
+
+/**
+ * Append a chat event: the viewer's message + an instant (hot) warmup line.
+ * Does NOT advance world_state. The real reply attaches later as a voice organ
+ * result (Phase 3 mechanism), so it broadcasts to every viewer via the SSE feed.
+ */
+export async function appendChat(stim: ChatStimulus): Promise<TickEventRow> {
+  const state = await currentState();
+  const perceive: Perceive = {
+    lat: state?.lat ?? 0,
+    lon: state?.lon ?? 0,
+    city: state?.city ?? "the road",
+    partOfDay: "",
+    weather: null,
+    tempC: null,
+    moon: "",
+    memory: [],
+    chat: stim,
+  };
+  const decide: Decide = {
+    mood: state?.mood ?? "content",
+    intent: "replying",
+    route: ["voice"],
+    spend: 0,
+  };
+  const act: Act = {
+    movedKm: 0,
+    energy: state?.energy ?? 100,
+    wallet: state?.wallet ?? 0,
+    storyTemplate: warmupLine(stim.handle, stim.message.length),
+  };
+  const [event] = await db
+    .insert(tickEvent)
+    .values({ kind: "chat", hotMs: 0, perceive, decide, act })
+    .returning();
   return event;
 }
 

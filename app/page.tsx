@@ -17,6 +17,7 @@ type State = {
 type Event = {
   seq: number;
   ts: string;
+  kind: string;
   perceive: {
     city: string;
     partOfDay: string;
@@ -25,6 +26,7 @@ type Event = {
     weather: string | null;
     tempC: number | null;
     moon: string;
+    chat?: { handle: string; message: string; sessionId: string };
   };
   decide: { mood: string; intent: string; route: string[] };
   act: { storyTemplate: string; energy: number; movedKm: number };
@@ -47,6 +49,33 @@ export default function Home() {
   const [state, setState] = useState<State | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [connected, setConnected] = useState(false);
+  const [handle, setHandle] = useState<string>(() =>
+    typeof window !== "undefined" ? localStorage.getItem("elango_handle") || "" : "",
+  );
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/session").catch(() => {}); // ensure the durable cookie
+  }, []);
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text || sending) return;
+    setSending(true);
+    localStorage.setItem("elango_handle", handle);
+    try {
+      await fetch("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, handle }),
+      });
+      setDraft(""); // the reply arrives via the live feed
+    } finally {
+      setSending(false);
+    }
+  }
 
   useEffect(() => {
     const es = new EventSource("/api/stream");
@@ -144,24 +173,63 @@ export default function Home() {
         </section>
       </div>
 
+      {/* chat */}
+      <form onSubmit={send} className="mt-6 flex gap-2">
+        <input
+          value={handle}
+          onChange={(e) => setHandle(e.target.value)}
+          placeholder="your name"
+          className="w-32 rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-emerald-600 focus:outline-none"
+        />
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="say something to Elango…"
+          className="flex-1 rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-emerald-600 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={sending || !draft.trim()}
+          className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40"
+        >
+          {sending ? "…" : "Send"}
+        </button>
+      </form>
+
       {/* feed */}
       <section className="mt-6">
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-widest text-neutral-500">
           Story feed
         </h2>
         <ul className="space-y-1.5">
-          {feed.map((e) => (
-            <li
-              key={e.seq}
-              className="flex gap-3 rounded-lg border border-neutral-800/60 bg-neutral-900/40 px-3 py-2 text-sm"
-            >
-              <span className="w-16 shrink-0 text-neutral-500">{e.perceive.partOfDay}</span>
-              <span className="w-28 shrink-0 text-neutral-400">{e.perceive.city}</span>
-              <span className={`flex-1 ${e.voice ? "text-emerald-100" : "text-neutral-200"}`}>
-                {lineOf(e)}
-              </span>
-            </li>
-          ))}
+          {feed.map((e) =>
+            e.perceive.chat ? (
+              <li
+                key={e.seq}
+                className="rounded-lg border border-indigo-900/60 bg-indigo-950/30 px-3 py-2 text-sm"
+              >
+                <div className="text-indigo-300">
+                  💬 <span className="font-medium">{e.perceive.chat.handle}</span>:{" "}
+                  {e.perceive.chat.message}
+                </div>
+                <div className={`mt-1 ${e.voice ? "text-emerald-100" : "text-neutral-400 italic"}`}>
+                  ↳ {lineOf(e)}
+                  {!e.voice && <span className="ml-1 text-neutral-500">🗣 …</span>}
+                </div>
+              </li>
+            ) : (
+              <li
+                key={e.seq}
+                className="flex gap-3 rounded-lg border border-neutral-800/60 bg-neutral-900/40 px-3 py-2 text-sm"
+              >
+                <span className="w-16 shrink-0 text-neutral-500">{e.perceive.partOfDay}</span>
+                <span className="w-28 shrink-0 text-neutral-400">{e.perceive.city}</span>
+                <span className={`flex-1 ${e.voice ? "text-emerald-100" : "text-neutral-200"}`}>
+                  {lineOf(e)}
+                </span>
+              </li>
+            ),
+          )}
         </ul>
       </section>
     </main>

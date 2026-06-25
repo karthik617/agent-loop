@@ -74,10 +74,13 @@ Timeout/Ollama-down → null, template stands. `VOICE_LIMIT` caps calls.
 **E2E:** voice attaches late (~6s) keeping the hot template; Ollama-down keeps the loop ticking with
 0 voice — **passing**.
 
-## Phase 4 — Viewer chat + identity
-Anonymous durable session id (cookie) + handle. Chat: instant warmup line (hot) then streamed voice
-reply (warm). `chat` events logged.
-**E2E:** message → instant warmup → streamed reply; session persists across reloads. Prior green.
+## Phase 4 — Viewer chat + identity ✅
+Durable anonymous session via httpOnly cookie (`lib/identity.ts`); handle per message. `POST /api/chat`
+returns an instant hot warmup, then `after()` generates the real reply (`replyToChat`) and attaches it
+as a voice organ result — so it broadcasts to every viewer through the shared SSE feed. Chat events
+(`kind="chat"`) record the viewer message + session. Dashboard has a chat box; chat events render
+distinctly. `GET /api/session` bootstraps the cookie.
+**E2E:** warmup + session cookie + late reply on the shared feed — **passing**.
 
 ## Phase 5 — Memory: episodic + semantic recall
 pgvector. Recall: embed query → top-k semantic facts → rank (relevance×recency×salience) → inject into

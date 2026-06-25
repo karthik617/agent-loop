@@ -56,4 +56,22 @@ describe("narrate", () => {
     const { narrate } = await import("./voice");
     expect(await narrate(result)).toBeNull();
   });
+
+  it("replyToChat builds a viewer-addressed prompt and returns a voice line", async () => {
+    let seenPrompt = "";
+    vi.doMock("../ollama", () => ({
+      ollama: {
+        generate: async (opts: { prompt: string }) => {
+          seenPrompt = opts.prompt;
+          return gen(["Enna Arjun, ", "idli sambar today, machan!"]);
+        },
+      },
+    }));
+    const { replyToChat } = await import("./voice");
+    const v = await replyToChat({ handle: "Arjun", message: "what are you eating?", city: "Madurai", mood: "delighted" });
+    expect(v?.text).toBe("Enna Arjun, idli sambar today, machan!");
+    expect(seenPrompt).toContain("Arjun");
+    expect(seenPrompt).toContain("what are you eating?");
+    expect(seenPrompt).toContain("Madurai");
+  });
 });

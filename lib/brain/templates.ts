@@ -60,3 +60,15 @@ export function arrivingLine(city: Waypoint, seed: number): string {
 export function restingLine(city: Waypoint, seed: number): string {
   return pick(RESTING, seed).replaceAll("{city}", city.name);
 }
+
+const WARMUP = [
+  "Enna, {handle}!",
+  "Sollu, {handle}…",
+  "Ah, {handle} machan — one second…",
+  "Yes yes, {handle}, let me think…",
+];
+
+/** Instant (hot) acknowledgement of a viewer; the real reply attaches as voice. */
+export function warmupLine(handle: string, seed: number): string {
+  return pick(WARMUP, seed).replaceAll("{handle}", handle);
+}
