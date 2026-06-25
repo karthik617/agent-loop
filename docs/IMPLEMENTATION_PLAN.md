@@ -1,0 +1,107 @@
+# Elango — Implementation Plan
+
+A living AI character that travels Tamil Nadu, streamed live, that viewers watch and
+interact with. Built from three specs:
+
+- **01 Nervous System** — `perceive → decide → act → narrate → remember`, tiered model routing.
+- **02 Memory & Relationships** — working / episodic / semantic / relationship memory + nightly sleep pass.
+- **03 Emergent Events** — real-world signals scored & paced into story beats.
+
+## Hard constraint: local Ollama on CPU
+
+Stack is **Next.js + Postgres**. Everything must run on CPU-only Ollama. This is not a
+limitation to fight — it maps onto the specs' own rule that *degradation is personality*:
+
+| Tier   | Spec intent                | CPU reality                                                        |
+|--------|----------------------------|--------------------------------------------------------------------|
+| Hot    | <200ms, always             | Deterministic **templates** + rule-based Director. No LLM. ✅       |
+| Warm   | Voice / TTS, streamed      | Small Ollama model (`llama3.2:3b`), **streamed**. TTS optional.    |
+| Cold   | Eyes (VLM), Hands (image)  | Pluggable interface; **attempt small CPU models** (`moondream`, tiny image) + SVG/map fallback. |
+| Cold++ | Dreams (video)             | Skipped on CPU (milestone stub).                                  |
+
+Embeddings: `nomic-embed-text` + **pgvector**. Future GPU box upgrades cold organs with no loop change.
+
+### Decided
+- **Voice model**: pull **both** `llama3.2:3b` (default) and `qwen2.5:7b`; A/B during Phase 3.
+- **Cold organs**: attempt small CPU models (`moondream` for eyes, tiny image model for hands) behind a
+  pluggable interface with SVG/map fallback; built in Phase 9.
+
+## Environment (verified)
+16 cores · 30 GB RAM · Ollama 0.30.9 (:11434) · Postgres 16 · Node 24 · Docker.
+
+## Architecture decisions
+- **App**: Next.js (App Router, TypeScript). Reads state from Postgres, streams to UI via SSE.
+- **Brain**: a standalone **Node worker** process running the always-on tick loop (Next.js serverless
+  routes are the wrong home for a persistent ticker). Worker + web share db/ollama libs.
+- **DB**: Postgres + pgvector via Docker compose. Migrations via Drizzle.
+- **Journey**: predefined route of real Tamil Nadu waypoints (lat/lon + city). Real weather/sky from
+  current coords; festivals from a dated almanac JSON; place facts from Wikipedia/Overpass.
+- **One event**: append-only `tick_event`; hot fields written sync, organs append async.
+
+## Workflow per step
+- Each phase = one branch `phase-NN-slug`, merged to `main` only after its E2E acceptance passes.
+- **Every phase's E2E suite re-runs all prior phases' tests** (regression). A growing suite:
+  API/integration tests + Playwright UI + a deterministic "time machine" to fast-forward ticks.
+- Each phase is independently demoable.
+
+---
+
+## Phase 0 — Foundation & infra
+Next.js+TS app, Postgres+pgvector (Docker compose), Drizzle migrations, Ollama client lib, env config,
+`/api/health`. Pull models: `llama3.2:3b`, `nomic-embed-text`.
+**E2E:** `/api/health` returns DB ok + Ollama ok + models present; app boots.
+
+## Phase 1 — Core loop (hot tier only — the liveness illusion)
+`tick_event` append-only table. Worker runs `perceive→decide→act` with **templates only** (no LLM).
+Director routing as code. Route of waypoints; Elango advances; baseline energy/wallet. Live UI
+dashboard (SSE) with current state + scrolling event feed.
+**E2E:** ticks fire ~30–60s, events appended, UI live-updates; nothing on critical path >200ms.
+
+## Phase 2 — Perceive (real signals)
+Open-Meteo weather by current coords; computed sunrise/sunset/moon/partOfDay; city naming per waypoint.
+**E2E:** real weather + sky reflected in events/UI; Phase 1 still green.
+
+## Phase 3 — Warm tier: Voice (Ollama, streamed)
+DECIDE emits intent + `route:["voice"]`; async fan-out narrates notable ticks via Ollama; text streams
+and attaches to the live event after the instant template. Timeout → keep template line.
+**E2E:** notable arrival gets streamed LLM narration arriving late; hot template still instant; Ollama
+down → degrades to template. Prior green.
+
+## Phase 4 — Viewer chat + identity
+Anonymous durable session id (cookie) + handle. Chat: instant warmup line (hot) then streamed voice
+reply (warm). `chat` events logged.
+**E2E:** message → instant warmup → streamed reply; session persists across reloads. Prior green.
+
+## Phase 5 — Memory: episodic + semantic recall
+pgvector. Recall: embed query → top-k semantic facts → rank (relevance×recency×salience) → inject into
+voice context. Extract semantic facts from episodes.
+**E2E:** he references a previously-visited place/fact in a reply when relevant. Prior green.
+
+## Phase 6 — Memory: relationships + sleep pass
+`person` table (bond, deeds, summary, embedded notes). Nightly consolidation job: episodes→facts,
+refresh person summaries, decay bonds, emit **diary** entry. Returning viewer greeted by name;
+"missed you" on decayed bond.
+**E2E:** simulate two days → nightly pass produces diary + updated facts; known session greeted with
+real shared history; absent viewer gets re-engagement line. Prior green.
+
+## Phase 7 — Emergent events engine
+Signal sources: weather beats, festival almanac JSON, place facts (Wikipedia/Overpass). Normalize→
+`Signal`; `storyScore = relevance×novelty×salience×shareability`; cooldown raises threshold; Director
+picks **≤1** `WorldEvent`/tick; beats (reaction/mood/detour/quest) fold into DECIDE (mood flip, route
+bias, quest deadline).
+**E2E:** injected storm → mood beat; festival in range → detour; pacing keeps most ticks quiet, beats
+don't pile up; beats become episodes/callbacks. Prior green.
+
+## Phase 8 — Support loop, stakes, budget guard & degradation
+Viewer actions (vote, fund coffee/bus) affect wallet/energy/route; STAKES beats needing the audience
+(low energy/storm → rescue banner → help). Budget guard (`emotion×shareability>threshold` AND hourly
+budget) gates expensive organs. Formalize degradation matrix.
+**E2E:** low energy → rescue → viewer funds → journey continues; budget guard blocks cold work when over
+budget; kill Ollama → "tired and quiet," still responsive. Prior green.
+
+## Phase 9 — Cold organs (optional, CPU-degraded, pluggable)
+Eyes: optional VLM (`moondream`) gated by budget + availability, default off on CPU. Hands: deterministic
+postcard (SVG/map snapshot). Dreams: skipped on CPU (milestone stub). All behind one interface so a GPU
+box enables them later with no loop changes.
+**E2E:** with organs off, loop unaffected; postcard placeholder renders at milestones; enabling moondream
+produces an observation without breaking latency budget. Full regression of Phases 1–8.
