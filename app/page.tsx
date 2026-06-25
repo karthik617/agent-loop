@@ -17,7 +17,15 @@ type State = {
 type Event = {
   seq: number;
   ts: string;
-  perceive: { city: string; partOfDay: string; lat: number; lon: number };
+  perceive: {
+    city: string;
+    partOfDay: string;
+    lat: number;
+    lon: number;
+    weather: string | null;
+    tempC: number | null;
+    moon: string;
+  };
   decide: { mood: string; intent: string };
   act: { storyTemplate: string; energy: number; movedKm: number };
 };
@@ -100,6 +108,17 @@ export default function Home() {
                 style={{ width: `${state?.energy ?? 0}%` }}
               />
             </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Stat
+              label="Weather"
+              value={
+                latest?.perceive.weather
+                  ? `${latest.perceive.weather}${latest.perceive.tempC != null ? `, ${Math.round(latest.perceive.tempC)}°C` : ""}`
+                  : "—"
+              }
+            />
+            <Stat label="Moon" value={latest?.perceive.moon ?? "—"} />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <Stat label="Distance" value={`${state ? Math.round(state.totalKm) : 0} km`} />

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { runTick, DEFAULT_TICK_CONFIG, type TickResult } from "./tick";
+import { runTick, DEFAULT_TICK_CONFIG, type TickResult, type Senses } from "./tick";
 import type { WorldStateRow } from "../db/schema";
 import { ROUTE } from "../journey/route";
 
@@ -68,5 +68,29 @@ describe("runTick", () => {
   it("never drops below the energy floor", () => {
     const r = runTick(seed({ energy: 5.1 }), daytime);
     expect(r.next.energy).toBeGreaterThanOrEqual(DEFAULT_TICK_CONFIG.energyFloor);
+  });
+
+  it("folds real senses into perceive and the story line (Phase 2)", () => {
+    const storm: Senses = {
+      weather: { tempC: 38, code: 95, text: "thunderstorm", notable: true, isDay: true, windKmh: 12 },
+      moon: { phase: "full moon", illumination: 1 },
+    };
+    const r = runTick(seed(), daytime, storm);
+    expect(r.perceive.weather).toBe("thunderstorm");
+    expect(r.perceive.tempC).toBe(38);
+    expect(r.perceive.moon).toBe("full moon");
+    expect(r.act.storyTemplate).toMatch(/Thunder/);
+    expect(r.decide.mood).toBe("weary"); // 38°C is punishing
+  });
+
+  it("stays calm and weather-silent when nothing is notable", () => {
+    const calm: Senses = {
+      weather: { tempC: 28, code: 0, text: "clear sky", notable: false, isDay: true, windKmh: 5 },
+      moon: { phase: "new moon", illumination: 0 },
+    };
+    const r = runTick(seed(), daytime, calm);
+    expect(r.perceive.weather).toBe("clear sky");
+    expect(r.decide.mood).toBe("content");
+    expect(r.act.storyTemplate).not.toMatch(/°C|Thunder|rain/i);
   });
 });

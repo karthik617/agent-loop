@@ -18,7 +18,9 @@ import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
 import { sql } from "../lib/db";
 import { getOrInitWorldState, commitTick } from "../lib/brain/store";
-import { runTick } from "../lib/brain/tick";
+import { runTick, type Senses } from "../lib/brain/tick";
+import { getWeather } from "../lib/perceive/weather";
+import { moonPhase } from "../lib/perceive/sky";
 
 loadEnv();
 
@@ -43,16 +45,22 @@ async function main() {
   while (running && n < MAX_TICKS) {
     const state = await getOrInitWorldState();
 
+    // ---- perceive: real senses (cached weather + computed moon), off the hot timer ----
+    const senses: Senses = {
+      weather: await getWeather(state.lat, state.lon),
+      moon: moonPhase(new Date()),
+    };
+
     // ---- hot path: pure compute, timed against the liveness budget ----
     const t0 = performance.now();
-    const result = runTick(state, worldClock(state.tickCount + 1));
+    const result = runTick(state, worldClock(state.tickCount + 1), senses);
     const hotMs = Math.round(performance.now() - t0);
 
     const event = await commitTick(result, hotMs);
     n += 1;
     console.log(
       `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} @ ${result.perceive.city} ` +
-        `e=${result.act.energy} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
+        `e=${result.act.energy} w=${result.perceive.weather ?? "n/a"} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
 
     if (n < MAX_TICKS) await sleep(TICK_MS);

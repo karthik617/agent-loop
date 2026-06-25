@@ -1,6 +1,16 @@
 import type { Perceive, Decide, Act, WorldStateRow } from "../db/schema";
 import { legKm, legFrom, legTo, positionAt, LEG_COUNT } from "../journey/route";
 import { partOfDay, walkingLine, arrivingLine, restingLine } from "./templates";
+import { weatherAside, type WeatherObs } from "../perceive/weather";
+import type { MoonInfo } from "../perceive/sky";
+
+/** Real-world senses gathered (async, cached) by the worker before the tick. */
+export interface Senses {
+  weather: WeatherObs | null;
+  moon: MoonInfo;
+}
+
+const NO_SENSES: Senses = { weather: null, moon: { phase: "unknown", illumination: 0 } };
 
 export interface TickConfig {
   walkKmPerTick: number; // compressed time: how far he covers per tick
@@ -34,6 +44,7 @@ export interface TickResult {
 export function runTick(
   state: WorldStateRow,
   now: Date,
+  senses: Senses = NO_SENSES,
   cfg: TickConfig = DEFAULT_TICK_CONFIG,
 ): TickResult {
   const part = partOfDay(now.getHours());
@@ -76,28 +87,33 @@ export function runTick(
   const heading = legTo(legIndex); // next waypoint
   const city = arrived ? here.name : state.city || here.name;
 
+  const hot = senses.weather ? senses.weather.tempC >= 36 : false;
   const mood = resting
     ? "sleepy"
     : arrived
       ? "delighted"
-      : energy < 25
+      : energy < 25 || hot
         ? "weary"
         : "content";
 
   const intent = resting ? "resting" : arrived ? "arriving" : "walking";
 
-  const storyTemplate = resting
+  const baseLine = resting
     ? restingLine(here, seed)
     : arrived
       ? arrivingLine(legFrom(legIndex), seed)
       : walkingLine(part, heading, seed);
+  const aside = weatherAside(senses.weather); // grounded reaction, or ""
+  const storyTemplate = aside ? `${baseLine} ${aside}` : baseLine;
 
   const perceive: Perceive = {
     lat: pos.lat,
     lon: pos.lon,
     city,
     partOfDay: part,
-    weather: null, // real weather lands in Phase 2
+    weather: senses.weather ? senses.weather.text : null,
+    tempC: senses.weather ? round(senses.weather.tempC) : null,
+    moon: senses.moon.phase,
     memory: [], // recall lands in Phase 5
   };
 
