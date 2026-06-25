@@ -1,5 +1,5 @@
 import { eq, desc, gt, isNotNull } from "drizzle-orm";
-import { db } from "../db";
+import { db, sql } from "../db";
 import {
   worldState,
   tickEvent,
@@ -134,4 +134,19 @@ export async function eventsSince(seq: number, limit = 50): Promise<TickEventRow
 export async function currentState(): Promise<WorldStateRow | null> {
   const rows = await db.select().from(worldState).where(eq(worldState.id, SINGLETON)).limit(1);
   return rows[0] ?? null;
+}
+
+/** A viewer's recent messages (chronological) — for nightly profile refresh. */
+export async function chatMessagesOf(sessionId: string, limit = 8): Promise<string[]> {
+  const rows = (await sql`
+    SELECT perceive->'chat'->>'message' AS m
+    FROM tick_event
+    WHERE kind = 'chat' AND perceive->'chat'->>'sessionId' = ${sessionId}
+    ORDER BY seq DESC
+    LIMIT ${limit}
+  `) as unknown as { m: string | null }[];
+  return rows
+    .map((r) => r.m)
+    .filter((m): m is string => !!m)
+    .reverse();
 }

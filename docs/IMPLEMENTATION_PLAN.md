@@ -89,12 +89,15 @@ similarity×salience×recency). Worker distils a place fact on each arrival. Cha
 and injects them into `perceive.memory` + the reply prompt. Dashboard shows 🧠 recalled facts.
 **E2E:** competing facts seeded; a morning-drink question ranks "filter coffee" first — **passing**.
 
-## Phase 6 — Memory: relationships + sleep pass
-`person` table (bond, deeds, summary, embedded notes). Nightly consolidation job: episodes→facts,
-refresh person summaries, decay bonds, emit **diary** entry. Returning viewer greeted by name;
-"missed you" on decayed bond.
-**E2E:** simulate two days → nightly pass produces diary + updated facts; known session greeted with
-real shared history; absent viewer gets re-engagement line. Prior green.
+## Phase 6 — Memory: relationships + sleep pass ✅
+`person` table (bond/deeds/summary, keyed by session) + `diary` table (migration 0003). `lib/people`:
+`recordChat` (upsert + bond + returning flag), `computeBond`, `decayBonds`. Chat route records the
+person and personalizes the reply (bond + summary + "missed you"). Sleep pass (`lib/brain/sleep.ts` +
+`scripts/sleep.mts`, also worker-triggered at in-world midnight via `SLEEP_IN_WORKER`): diary from the
+day's episodes, refresh active summaries, decay quiet bonds. `lib/organs/scribe.ts` does the writing.
+`/api/diary` + `/api/me`; dashboard greets returnees and shows the diary.
+**E2E:** profile builds (3 chats → friend), sleep writes a diary + refreshes summaries, returning
+viewer flagged — **passing**.
 
 ## Phase 7 — Emergent events engine
 Signal sources: weather beats, festival almanac JSON, place facts (Wikipedia/Overpass). Normalize→

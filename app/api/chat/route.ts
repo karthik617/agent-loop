@@ -3,6 +3,7 @@ import { ensureSession, sanitizeHandle } from "@/lib/identity";
 import { appendChat, attachVoice, currentState } from "@/lib/brain/store";
 import { replyToChat } from "@/lib/organs/voice";
 import { recall } from "@/lib/memory/recall";
+import { recordChat } from "@/lib/people/people";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,6 +23,9 @@ export async function POST(req: Request) {
   const sessionId = await ensureSession();
   const handle = sanitizeHandle(body.handle);
 
+  // who is this? (creates/updates the profile, flags a long-absent returnee)
+  const { person, returning } = await recordChat(sessionId, handle);
+
   // recall relevant facts so the reply is grounded in real shared history
   const memory = (await recall(message, 4)).map((f) => f.text);
   const event = await appendChat({ sessionId, handle, message }, memory);
@@ -34,9 +38,18 @@ export async function POST(req: Request) {
       city: state?.city,
       mood: state?.mood,
       memory,
+      bond: person.bond,
+      personSummary: person.summary || undefined,
+      returning,
     });
     if (voice) await attachVoice(event.seq, voice);
   });
 
-  return NextResponse.json({ seq: event.seq, handle, warmup: event.act.storyTemplate });
+  return NextResponse.json({
+    seq: event.seq,
+    handle,
+    warmup: event.act.storyTemplate,
+    bond: person.bond,
+    returning,
+  });
 }

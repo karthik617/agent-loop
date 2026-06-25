@@ -56,8 +56,19 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
+  const [me, setMe] = useState<{ handle: string; bond: string; summary: string } | null>(null);
+  const [diary, setDiary] = useState<{ id: number; day: string; text: string }[]>([]);
+
   useEffect(() => {
     fetch("/api/session").catch(() => {}); // ensure the durable cookie
+    fetch("/api/me")
+      .then((r) => r.json())
+      .then((d) => setMe(d.person))
+      .catch(() => {});
+    fetch("/api/diary")
+      .then((r) => r.json())
+      .then((d) => setDiary(d.entries ?? []))
+      .catch(() => {});
   }, []);
 
   async function send(e: React.FormEvent) {
@@ -118,6 +129,14 @@ export default function Home() {
           {connected ? "connected" : "offline"}
         </span>
       </header>
+
+      {me && (
+        <div className="mb-4 rounded-lg border border-emerald-900/60 bg-emerald-950/30 px-4 py-2 text-sm text-emerald-200">
+          Welcome back, <span className="font-medium">{me.handle}</span>{" "}
+          <span className="text-emerald-400/80">({me.bond})</span>
+          {me.summary && <span className="text-emerald-300/70"> — {me.summary}</span>}
+        </div>
+      )}
 
       <div className="grid gap-5 md:grid-cols-[1fr_320px]">
         {/* map + current line */}
@@ -238,6 +257,25 @@ export default function Home() {
           )}
         </ul>
       </section>
+
+      {diary.length > 0 && (
+        <section className="mt-6">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-widest text-neutral-500">
+            Diary
+          </h2>
+          <ul className="space-y-2">
+            {diary.map((d) => (
+              <li
+                key={d.id}
+                className="rounded-lg border border-amber-900/50 bg-amber-950/20 px-3 py-2 text-sm text-amber-100/90"
+              >
+                <span className="mr-2 text-xs text-amber-400/70">{d.day}</span>
+                {d.text}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </main>
   );
 }

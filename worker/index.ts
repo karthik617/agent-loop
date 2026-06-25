@@ -24,6 +24,7 @@ import { moonPhase } from "../lib/perceive/sky";
 import { narrate } from "../lib/organs/voice";
 import { rememberFact } from "../lib/memory/facts";
 import { ROUTE } from "../lib/journey/route";
+import { consolidate } from "../lib/brain/sleep";
 
 loadEnv();
 
@@ -32,6 +33,7 @@ const MAX_TICKS = process.env.MAX_TICKS ? Number(process.env.MAX_TICKS) : Infini
 const WORLD_START_HOUR = Number(process.env.WORLD_START_HOUR ?? 6);
 const WORLD_MIN_PER_TICK = Number(process.env.WORLD_MIN_PER_TICK ?? 20);
 const VOICE_LIMIT = process.env.VOICE_LIMIT ? Number(process.env.VOICE_LIMIT) : Infinity;
+const SLEEP_IN_WORKER = process.env.SLEEP_IN_WORKER === "1"; // run consolidate at in-world midnight
 
 let running = true;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -49,9 +51,21 @@ export function worldClock(tickCount: number): Date {
 async function main() {
   console.log(`[worker] starting — tick=${TICK_MS}ms maxTicks=${MAX_TICKS}`);
   let n = 0;
+  let prevDay = -1;
 
   while (running && n < MAX_TICKS) {
     const state = await getOrInitWorldState();
+
+    // ---- sleep pass: consolidate the day at the in-world midnight rollover ----
+    const day = Math.floor((WORLD_START_HOUR * 60 + state.tickCount * WORLD_MIN_PER_TICK) / 1440);
+    if (SLEEP_IN_WORKER && prevDay >= 0 && day > prevDay) {
+      const job = consolidate()
+        .then((r) => console.log(`[worker]   ↳ sleep pass: ${JSON.stringify(r)}`))
+        .catch(() => {})
+        .finally(() => inflight.delete(job));
+      inflight.add(job);
+    }
+    prevDay = day;
 
     // ---- perceive: real senses (cached weather + computed moon), off the hot timer ----
     const senses: Senses = {

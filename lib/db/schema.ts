@@ -78,6 +78,40 @@ export const semanticFact = pgTable(
 
 export type SemanticFactRow = typeof semanticFact.$inferSelect;
 
+/** What a viewer has done for Elango (spec 02). Funding lands in Phase 8. */
+export interface Deeds {
+  chats: number;
+  votes: number;
+  coffees: number;
+  buses: number;
+}
+
+export const ZERO_DEEDS: Deeds = { chats: 0, votes: 0, coffees: 0, buses: 0 };
+
+/** One row per viewer — the relationship model (spec 02). Keyed by session. */
+export const person = pgTable("person", {
+  sessionId: text("session_id").primaryKey(),
+  handle: text("handle").notNull(),
+  bond: text("bond").notNull().default("newcomer"), // newcomer|friend|regular|patron|legend
+  deeds: jsonb("deeds").$type<Deeds>().notNull(),
+  summary: text("summary").notNull().default(""), // nightly-refreshed
+  firstSeen: timestamp("first_seen", { withTimezone: true }).defaultNow().notNull(),
+  lastSeen: timestamp("last_seen", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type PersonRow = typeof person.$inferSelect;
+
+/** The by-product of the sleep pass: a shareable daily recap. */
+export const diary = pgTable("diary", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  day: text("day").notNull(), // in-world day label
+  text: text("text").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type DiaryRow = typeof diary.$inferSelect;
+
 // ---- jsonb payload shapes (mirror spec 01's TickEvent) --------------------
 
 export interface Perceive {
