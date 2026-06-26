@@ -44,7 +44,11 @@ export const tickEvent = pgTable("tick_event", {
 
 export const worldState = pgTable("world_state", {
   id: integer("id").primaryKey(), // always 1 (singleton)
-  legIndex: integer("leg_index").notNull().default(0), // which route segment
+  legIndex: integer("leg_index").notNull().default(0), // legacy (pre-Phase 10), unused
+  // dynamic path (Phase 10): the current leg is fromCity → toCity along OSM geometry
+  fromCity: text("from_city").notNull().default("Chennai"),
+  toCity: text("to_city").notNull().default("Mahabalipuram"),
+  visited: jsonb("visited").$type<string[]>().notNull().default([]),
   progress: real("progress").notNull().default(0), // 0..1 along the current leg
   lat: doublePrecision("lat").notNull(),
   lon: doublePrecision("lon").notNull(),
@@ -124,6 +128,19 @@ export const diary = pgTable("diary", {
 });
 
 export type DiaryRow = typeof diary.$inferSelect;
+
+/** Cached OSM road geometry for a city→city leg (Phase 10). Fetched once. */
+export const legGeometry = pgTable("leg_geometry", {
+  id: text("id").primaryKey(), // `${fromCity}→${toCity}`
+  fromCity: text("from_city").notNull(),
+  toCity: text("to_city").notNull(),
+  polyline: jsonb("polyline").$type<[number, number][]>().notNull(), // [lon,lat] pairs
+  km: real("km").notNull(),
+  source: text("source").notNull(), // "osrm" | "straight"
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type LegGeometryRow = typeof legGeometry.$inferSelect;
 
 // ---- jsonb payload shapes (mirror spec 01's TickEvent) --------------------
 

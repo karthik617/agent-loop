@@ -43,6 +43,13 @@
       "when": 1782464834606,
       "tag": "0005_polite_sabra",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1782469711447,
+      "tag": "0006_sleepy_exiles",
+      "breakpoints": true
     }
   ]
 }

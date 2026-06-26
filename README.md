@@ -29,7 +29,10 @@ npm run dev                 # the dashboard → http://localhost:3000
 ```
 
 Useful worker env: `TICK_MS` (interval), `WORLD_MIN_PER_TICK` (in-world time per tick),
-`MAX_TICKS` (stop after N — for demos/tests).
+`MAX_TICKS` (stop after N — for demos/tests), `ROUTING_OFFLINE=1` (straight-line legs, no OSRM),
+`OSRM_HOST` (override the router). The path is dynamic — Elango fetches real OSM road geometry
+between cities (cached in Postgres) and picks his next destination on arrival; the dashboard shows it
+on an interactive OpenStreetMap.
 
 Endpoints: `GET /api/health` · `GET /api/state` · `GET /api/stream` (SSE).
 

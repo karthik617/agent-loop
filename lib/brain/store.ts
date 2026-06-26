@@ -16,7 +16,8 @@ import {
   type Dreams,
   type Eyes,
 } from "../db/schema";
-import { ROUTE } from "../journey/route";
+import { CITIES, START_CITY } from "../journey/route";
+import { chooseNextDestination } from "../journey/destinations";
 import type { TickResult } from "./tick";
 import { warmupLine } from "./templates";
 
@@ -27,10 +28,19 @@ export async function getOrInitWorldState(): Promise<WorldStateRow> {
   const existing = await db.select().from(worldState).where(eq(worldState.id, SINGLETON)).limit(1);
   if (existing.length) return existing[0];
 
-  const start = ROUTE[0];
+  const start = CITIES.find((c) => c.name === START_CITY) ?? CITIES[0];
+  const toCity = chooseNextDestination(start.name, { visited: [start.name] });
   const [seeded] = await db
     .insert(worldState)
-    .values({ id: SINGLETON, lat: start.lat, lon: start.lon, city: start.name })
+    .values({
+      id: SINGLETON,
+      lat: start.lat,
+      lon: start.lon,
+      city: start.name,
+      fromCity: start.name,
+      toCity,
+      visited: [start.name],
+    })
     .returning();
   return seeded;
 }

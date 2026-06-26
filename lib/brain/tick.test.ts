@@ -1,13 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { runTick, DEFAULT_TICK_CONFIG, type TickResult, type Senses } from "./tick";
 import type { WorldStateRow } from "../db/schema";
-import { ROUTE } from "../journey/route";
+import { CITIES } from "../journey/route";
+
+const FROM = CITIES[0].name; // Chennai
+const TO = CITIES[1].name; // Mahabalipuram
 
 function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
-  const start = ROUTE[0];
+  const start = CITIES[0];
   return {
     id: 1,
     legIndex: 0,
+    fromCity: FROM,
+    toCity: TO,
+    visited: [],
     progress: 0,
     lat: start.lat,
     lon: start.lon,
@@ -22,6 +28,10 @@ function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
     lastBeatTick: 0,
     beatHistory: [],
     quest: null,
+    pendingEnergy: 0,
+    pendingRideKm: 0,
+    needsHelp: false,
+    peril: null,
     startedAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -56,18 +66,21 @@ describe("runTick", () => {
     expect(r.perceive.weather).toBeNull();
   });
 
-  it("marks an arrival when a waypoint is reached", () => {
-    // start near the end of leg 0 so one tick crosses into Mahabalipuram
+  it("marks an arrival when the destination is reached", () => {
+    // start near the end of the leg so one tick crosses into the destination city
     const r = runTick(seed({ progress: 0.99 }), daytime);
     expect(r.decide.intent).toBe("arriving");
-    expect(r.next.city).toBe(ROUTE[1].name);
+    expect(r.next.city).toBe(TO);
     expect(r.decide.mood).toBe("delighted");
   });
 
-  it("wraps the route so the journey never ends", () => {
-    const s = seed({ legIndex: ROUTE.length - 1, progress: 0.999 });
-    const r: TickResult = runTick(s, daytime);
-    expect(r.next.legIndex).toBe(0); // wrapped back to the start
+  it("picks a dynamic next destination on arrival (Phase 10)", () => {
+    const r: TickResult = runTick(seed({ progress: 0.99 }), daytime);
+    expect(r.next.fromCity).toBe(TO); // arrived city becomes the new origin
+    expect(r.next.toCity).not.toBe(TO); // a fresh destination is chosen
+    expect(CITIES.some((c) => c.name === r.next.toCity)).toBe(true);
+    expect(r.next.visited).toContain(TO);
+    expect(r.next.progress).toBe(0);
   });
 
   it("never drops below the energy floor", () => {
@@ -141,15 +154,15 @@ describe("runTick", () => {
       beat: "quest" as const,
       text: "Pongal is 3 days away in Mahabalipuram — can I make it?",
       score: 0.6,
-      effect: { questText: "Reach Mahabalipuram for Pongal", targetCity: ROUTE[1].name, questDeadlineTick: 50 },
+      effect: { questText: "Reach Mahabalipuram for Pongal", targetCity: TO, questDeadlineTick: 50 },
     };
     const started = runTick(seed(), daytime, undefined, questBeat);
-    expect(started.next.quest?.targetCity).toBe(ROUTE[1].name);
+    expect(started.next.quest?.targetCity).toBe(TO);
 
     // arriving at the target on a later tick completes the quest
     const arriving = seed({
       progress: 0.99,
-      quest: { text: "Reach Mahabalipuram for Pongal", targetCity: ROUTE[1].name, deadlineTick: 50 },
+      quest: { text: "Reach Mahabalipuram for Pongal", targetCity: TO, deadlineTick: 50 },
     });
     const done = runTick(arriving, daytime);
     expect(done.next.quest).toBeNull();

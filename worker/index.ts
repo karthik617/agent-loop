@@ -23,7 +23,8 @@ import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
 import { narrate } from "../lib/organs/voice";
 import { rememberFact } from "../lib/memory/facts";
-import { ROUTE, legTo } from "../lib/journey/route";
+import { cityByName } from "../lib/journey/route";
+import { getLeg } from "../lib/journey/routing";
 import { consolidate } from "../lib/brain/sleep";
 import { gatherSignals, chooseBeat } from "../lib/events/engine";
 import { makeBudget } from "../lib/brain/budget";
@@ -85,13 +86,16 @@ async function main() {
       moon: moonPhase(new Date()),
     };
 
+    // ---- dynamic path: the current leg's road geometry (cached OSM / straight) ----
+    const leg = await getLeg(state.fromCity, state.toCity);
+
     // ---- emergent events: ingest signals → score → Director picks ≤1 beat ----
     const signals = gatherSignals({
       state,
       tick,
       weather: senses.weather,
       inWorldDate,
-      nextCity: legTo(state.legIndex),
+      nextCity: cityByName(state.toCity) ?? { name: state.toCity, note: "" },
       ticksPerDay: Math.max(1, Math.round(1440 / WORLD_MIN_PER_TICK)),
       mock: process.env.MOCK_SIGNAL,
     });
@@ -99,7 +103,7 @@ async function main() {
 
     // ---- hot path: pure compute, timed against the liveness budget ----
     const t0 = performance.now();
-    const result = runTick(state, inWorldDate, senses, beatChoice.event);
+    const result = runTick(state, inWorldDate, senses, beatChoice.event, leg);
     const hotMs = Math.round(performance.now() - t0);
 
     // ---- cold tier: a postcard at milestones; dreams stubbed on CPU ----
@@ -124,6 +128,15 @@ async function main() {
       dreams,
     });
 
+    // ---- dynamic path: on arrival, warm the next leg's geometry for the next tick ----
+    if (result.next.toCity !== state.toCity || result.next.fromCity !== state.fromCity) {
+      const pf = getLeg(result.next.fromCity, result.next.toCity)
+        .then(() => {})
+        .catch(() => {})
+        .finally(() => inflight.delete(pf));
+      inflight.add(pf);
+    }
+
     // ---- cold tier: Eyes (VLM) — off by default on CPU; runs if EYES_ENABLED + moondream ----
     if (milestone && (await eyesAvailable())) {
       const png = renderScenePng(pCtx).toString("base64");
@@ -142,13 +155,14 @@ async function main() {
     n += 1;
     const beatTag = beatChoice.event ? ` BEAT:${beatChoice.event.beat}(${beatChoice.event.score})` : "";
     console.log(
-      `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} @ ${result.perceive.city} ` +
+      `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} ` +
+        `${state.fromCity}→${state.toCity}[${leg.source}] @ ${result.perceive.city} ` +
         `e=${result.act.energy} mood=${result.decide.mood}${beatTag} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
 
     // ---- memory: distil a place fact on arrival (async, embedded for recall) ----
     if (result.decide.intent === "arriving") {
-      const wp = ROUTE.find((w) => w.name === result.perceive.city);
+      const wp = cityByName(result.perceive.city);
       const factText = wp
         ? `Elango visited ${wp.name} — ${wp.note}`
         : `Elango passed through ${result.perceive.city}`;

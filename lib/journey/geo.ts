@@ -26,6 +26,32 @@ export function clamp01(t: number): number {
   return t < 0 ? 0 : t > 1 ? 1 : t;
 }
 
+/** Total length of a polyline (km). */
+export function polylineKm(pts: LatLon[]): number {
+  let km = 0;
+  for (let i = 1; i < pts.length; i++) km += haversineKm(pts[i - 1], pts[i]);
+  return km;
+}
+
+/** Point at fractional progress (0..1) along a polyline, by cumulative distance. */
+export function positionAlong(pts: LatLon[], progress: number): LatLon {
+  if (pts.length === 0) return { lat: 0, lon: 0 };
+  if (pts.length === 1) return pts[0];
+  const total = polylineKm(pts);
+  if (total === 0) return pts[0];
+  const target = clamp01(progress) * total;
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const seg = haversineKm(pts[i - 1], pts[i]);
+    if (acc + seg >= target) {
+      const t = seg === 0 ? 0 : (target - acc) / seg;
+      return lerpPoint(pts[i - 1], pts[i], t);
+    }
+    acc += seg;
+  }
+  return pts[pts.length - 1];
+}
+
 function rad(deg: number): number {
   return (deg * Math.PI) / 180;
 }

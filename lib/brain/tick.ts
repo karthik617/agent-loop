@@ -1,8 +1,25 @@
 import type { Perceive, Decide, Act, WorldStateRow, WorldEvent, Quest } from "../db/schema";
-import { legKm, legFrom, legTo, positionAt, LEG_COUNT } from "../journey/route";
+import { cityByName, type Waypoint } from "../journey/route";
+import { positionAlong, polylineKm, type LatLon } from "../journey/geo";
+import { chooseNextDestination } from "../journey/destinations";
+import type { Leg } from "../journey/routing";
 import { partOfDay, walkingLine, arrivingLine, restingLine } from "./templates";
 import { weatherAside, type WeatherObs } from "../perceive/weather";
 import type { MoonInfo } from "../perceive/sky";
+
+const UNKNOWN: Waypoint = { name: "the road", note: "somewhere on the way", lat: 0, lon: 0 };
+
+/** A straight 2-point leg from the state's current cities — the fallback when the
+ *  worker hasn't supplied real OSM geometry (and the default in unit tests). */
+function defaultLeg(state: WorldStateRow): Leg {
+  const a = cityByName(state.fromCity) ?? { ...UNKNOWN, lat: state.lat, lon: state.lon };
+  const b = cityByName(state.toCity) ?? a;
+  const polyline: LatLon[] = [
+    { lat: a.lat, lon: a.lon },
+    { lat: b.lat, lon: b.lon },
+  ];
+  return { fromCity: state.fromCity, toCity: state.toCity, polyline, km: polylineKm(polyline), source: "straight" };
+}
 
 /** Real-world senses gathered (async, cached) by the worker before the tick. */
 export interface Senses {
@@ -38,6 +55,9 @@ export interface TickResult {
   next: Pick<
     WorldStateRow,
     | "legIndex"
+    | "fromCity"
+    | "toCity"
+    | "visited"
     | "progress"
     | "lat"
     | "lon"
@@ -65,49 +85,46 @@ export function runTick(
   now: Date,
   senses: Senses = NO_SENSES,
   beat: WorldEvent | null = null,
+  leg?: Leg,
   cfg: TickConfig = DEFAULT_TICK_CONFIG,
 ): TickResult {
   const part = partOfDay(now.getHours());
   const resting = part === "night";
+  const activeLeg = leg ?? defaultLeg(state);
+  const legKmVal = Math.max(0.001, activeLeg.km);
 
-  let { legIndex, progress, energy, totalKm } = state;
+  let { energy, totalKm } = state;
   const wallet = state.wallet; // unchanged until the support loop (Phase 8)
   const tickCount = state.tickCount + 1;
-  const seed = tickCount + state.city.length;
+  const seed = tickCount + (state.city?.length ?? 0);
 
   // viewer support folds in first: coffee/votes restore energy, a bus adds free km
   const pendingEnergy = state.pendingEnergy ?? 0;
   const rideKm = state.pendingRideKm ?? 0;
   energy = Math.min(100, energy + pendingEnergy);
 
-  let movedKm = 0;
-  let arrived = false;
+  // advance along the current leg's road polyline (one leg per tick; arrival pauses)
   const walkKm = resting ? 0 : cfg.walkKmPerTick;
-  let remaining = walkKm + rideKm; // a bus ride covers ground even at rest
-  while (remaining > 0.0001) {
-    const legLen = Math.max(0.001, legKm(legIndex));
-    const kmLeftOnLeg = legLen * (1 - progress);
-    if (remaining < kmLeftOnLeg) {
-      progress += remaining / legLen;
-      movedKm += remaining;
-      remaining = 0;
-    } else {
-      movedKm += kmLeftOnLeg;
-      remaining -= kmLeftOnLeg;
-      legIndex = (legIndex + 1) % LEG_COUNT;
-      progress = 0;
-      arrived = true;
-    }
+  const advance = walkKm + rideKm; // a bus ride covers ground even at rest
+  let progress = state.progress + advance / legKmVal;
+  let arrived = false;
+  let movedKm: number;
+  if (progress >= 1) {
+    arrived = true;
+    movedKm = (1 - state.progress) * legKmVal;
+    progress = 1;
+  } else {
+    movedKm = advance;
   }
   totalKm += movedKm;
   // only the walked portion costs energy — the bus ride is free
   if (resting) energy = Math.min(100, energy + cfg.nightRecovery);
   else energy = Math.max(cfg.energyFloor, energy - walkKm * cfg.energyDecayPerKm);
 
-  const pos = positionAt(legIndex, progress);
-  const here = legFrom(legIndex); // last waypoint passed
-  const heading = legTo(legIndex); // next waypoint
-  const city = arrived ? here.name : state.city || here.name;
+  const pos = positionAlong(activeLeg.polyline, progress);
+  const here = cityByName(activeLeg.fromCity) ?? UNKNOWN; // where he set out from
+  const heading = cityByName(activeLeg.toCity) ?? UNKNOWN; // where he's going
+  const city = arrived ? activeLeg.toCity : state.city || activeLeg.fromCity;
 
   // ---- emergent beat: mood override (a beat colours his mood for a while) ----
   let moodFlag = state.moodFlag ?? null;
@@ -164,9 +181,9 @@ export function runTick(
 
   let baseLine: string;
   if (beat) baseLine = beat.text;
-  else if (questDone) baseLine = `Made it to ${city} — right in time! ${arrivingLine(legFrom(legIndex), seed)}`;
+  else if (questDone) baseLine = `Made it to ${city} — right in time! ${arrivingLine(heading, seed)}`;
   else if (resting) baseLine = restingLine(here, seed);
-  else if (arrived) baseLine = arrivingLine(legFrom(legIndex), seed);
+  else if (arrived) baseLine = arrivingLine(heading, seed); // arrived at the leg's destination
   else baseLine = walkingLine(part, heading, seed);
   // a beat already speaks for itself; don't double up the weather aside
   const aside = beat ? "" : weatherAside(senses.weather);
@@ -208,14 +225,33 @@ export function runTick(
     storyTemplate,
   };
 
+  // ---- on arrival, pick the next destination (steered by quest, else proximity+novelty) ----
+  let fromCity = activeLeg.fromCity;
+  let toCity = activeLeg.toCity;
+  let visited = state.visited ?? [];
+  let progressOut = progress;
+  if (arrived) {
+    visited = [...visited, toCity].slice(-20);
+    fromCity = toCity;
+    toCity = chooseNextDestination(fromCity, {
+      questTarget: quest?.targetCity ?? null,
+      visited,
+      seed: tickCount,
+    });
+    progressOut = 0;
+  }
+
   return {
     perceive,
     decide,
     act,
     consumed: { energy: pendingEnergy, rideKm },
     next: {
-      legIndex,
-      progress,
+      legIndex: state.legIndex,
+      fromCity,
+      toCity,
+      visited,
+      progress: progressOut,
       lat: pos.lat,
       lon: pos.lon,
       city,
