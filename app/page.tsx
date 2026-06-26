@@ -104,6 +104,16 @@ export default function Home() {
     return () => clearInterval(id);
   }, []);
 
+  const [photo, setPhoto] = useState<{ url: string; credit: string; pageUrl: string | null } | null>(null);
+  const photoCity = state?.city;
+  useEffect(() => {
+    if (!photoCity) return;
+    fetch(`/api/photo?city=${encodeURIComponent(photoCity)}`)
+      .then((r) => r.json())
+      .then((d) => setPhoto(d.photo))
+      .catch(() => {});
+  }, [photoCity]);
+
   async function vote(city: string) {
     localStorage.setItem("elango_handle", handle);
     await fetch("/api/vote", {
@@ -259,12 +269,16 @@ export default function Home() {
 
         {/* stats */}
         <section className="space-y-3">
-          {postcard && (
+          {(photo || postcard) && (
             <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900/60">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={postcard.dataUri} alt={postcard.caption} className="w-full" />
+              <img
+                src={photo?.url ?? postcard!.dataUri}
+                alt={photo ? state?.city : postcard!.caption}
+                className="max-h-56 w-full object-cover"
+              />
               <div className="px-3 py-1.5 text-xs text-neutral-400">
-                📮 {postcard.caption}
+                {photo ? `📷 ${photo.credit}` : `📮 ${postcard!.caption}`}
                 {lastEyes && <span className="block text-neutral-500 italic">👁 {lastEyes.observation}</span>}
               </div>
             </div>

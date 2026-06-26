@@ -143,6 +143,18 @@ export const legGeometry = pgTable("leg_geometry", {
 
 export type LegGeometryRow = typeof legGeometry.$inferSelect;
 
+/** Cached real photo of a place (Wikipedia), so the Eyes organ sees something real (Phase 12). */
+export const placePhoto = pgTable("place_photo", {
+  city: text("city").primaryKey(),
+  url: text("url").notNull(),
+  credit: text("credit").notNull(),
+  pageUrl: text("page_url"),
+  source: text("source").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type PlacePhotoRow = typeof placePhoto.$inferSelect;
+
 // ---- jsonb payload shapes (mirror spec 01's TickEvent) --------------------
 
 export interface Perceive {

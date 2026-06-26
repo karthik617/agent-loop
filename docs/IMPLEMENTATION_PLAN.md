@@ -125,6 +125,16 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
+## Phase 12 — Real eyes: real photos of where he is ✅
+`lib/perceive/photo.ts` fetches a real photo of the current city from Wikipedia (keyless, browser-UA),
+caches it in `place_photo` (migration 0008); `getPlacePhoto` is cache→Wikipedia→null, `PHOTO_OFFLINE=1`
+skips the network. The worker ensures the current city's photo each tick (async, cached); `/api/photo`
+serves it; the dashboard shows the **real photo** of where he is (falling back to the stylized postcard).
+The **Eyes VLM is rewired to look at the real photo** (downloaded via `fetchImageBase64`) instead of a
+drawn scene — still `EYES_ENABLED`-gated/off by default on CPU. Verified live: moondream accurately
+described the real Mahabalipuram photo (~17s, off the hot path).
+**E2E:** `/api/photo` serves a cached photo; loop graceful with photos offline; eyes off by default — **passing**.
+
 ## Phase 11 — Viewer votes steer the route ✅
 When Elango is heading to a city, a poll opens for **where to go after it**: `nearestCandidates` picks
 nearby fresh options (plus any active quest target), and the LLM **pitches each** (specialty + why visit,
