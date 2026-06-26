@@ -99,13 +99,16 @@ day's episodes, refresh active summaries, decay quiet bonds. `lib/organs/scribe.
 **E2E:** profile builds (3 chats → friend), sleep writes a diary + refreshes summaries, returning
 viewer flagged — **passing**.
 
-## Phase 7 — Emergent events engine
-Signal sources: weather beats, festival almanac JSON, place facts (Wikipedia/Overpass). Normalize→
-`Signal`; `storyScore = relevance×novelty×salience×shareability`; cooldown raises threshold; Director
-picks **≤1** `WorldEvent`/tick; beats (reaction/mood/detour/quest) fold into DECIDE (mood flip, route
-bias, quest deadline).
-**E2E:** injected storm → mood beat; festival in range → detour; pacing keeps most ticks quiet, beats
-don't pile up; beats become episodes/callbacks. Prior green.
+## Phase 7 — Emergent events engine ✅
+`lib/events`: signal sources (weather, festival almanac, landmark), `storyScore =
+relevance×novelty×salience×shareability`, a threshold that **rises after each beat and relaxes during
+calm**, novelty from a recent-beat history — Director picks **≤1** `WorldEvent`/tick. Beats fold into
+the pure tick: mood beats override mood for N ticks; quests set a deadline arc completed on arrival;
+reactions/detours narrate; stakes set `needsHelp` (Phase 8 consumes). Persisted in `tick_event.world`
++ pacing/quest in `world_state` (migration 0004). `MOCK_SIGNAL` forces a beat for tests. Dashboard
+shows the active quest + per-beat badges.
+**E2E:** constant signal fires only ~4/16 ticks (paced), mood overrides, festival→quest to Madurai,
+hot stays 0ms — **passing**.
 
 ## Phase 8 — Support loop, stakes, budget guard & degradation
 Viewer actions (vote, fund coffee/bus) affect wallet/energy/route; STAKES beats needing the audience

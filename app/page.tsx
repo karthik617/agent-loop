@@ -12,6 +12,7 @@ type State = {
   tickCount: number;
   lat: number;
   lon: number;
+  quest: { text: string; targetCity: string; deadlineTick: number } | null;
 };
 
 type Event = {
@@ -32,6 +33,15 @@ type Event = {
   decide: { mood: string; intent: string; route: string[] };
   act: { storyTemplate: string; energy: number; movedKm: number };
   voice: { text: string; model: string; ms: number } | null;
+  world: { beat: string; text: string; score: number } | null;
+};
+
+const BEAT_STYLE: Record<string, string> = {
+  reaction: "border-rose-700 text-rose-300",
+  mood: "border-amber-700 text-amber-300",
+  detour: "border-sky-700 text-sky-300",
+  quest: "border-violet-700 text-violet-300",
+  stakes: "border-red-600 text-red-300",
 };
 
 /** The line we show: the LLM voice once it lands, the instant template until then. */
@@ -129,6 +139,15 @@ export default function Home() {
           {connected ? "connected" : "offline"}
         </span>
       </header>
+
+      {state?.quest && (
+        <div className="mb-4 rounded-lg border border-violet-800/60 bg-violet-950/30 px-4 py-2 text-sm text-violet-200">
+          🎯 <span className="font-medium">Quest:</span> {state.quest.text}
+          <span className="ml-2 text-violet-400/70">
+            (→ {state.quest.targetCity}, by tick {state.quest.deadlineTick})
+          </span>
+        </div>
+      )}
 
       {me && (
         <div className="mb-4 rounded-lg border border-emerald-900/60 bg-emerald-950/30 px-4 py-2 text-sm text-emerald-200">
@@ -250,6 +269,13 @@ export default function Home() {
                 <span className="w-16 shrink-0 text-neutral-500">{e.perceive.partOfDay}</span>
                 <span className="w-28 shrink-0 text-neutral-400">{e.perceive.city}</span>
                 <span className={`flex-1 ${e.voice ? "text-emerald-100" : "text-neutral-200"}`}>
+                  {e.world && (
+                    <span
+                      className={`mr-2 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${BEAT_STYLE[e.world.beat] ?? "border-neutral-700 text-neutral-400"}`}
+                    >
+                      {e.world.beat}
+                    </span>
+                  )}
                   {lineOf(e)}
                 </span>
               </li>

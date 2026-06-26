@@ -254,4 +254,42 @@ node -e '
 ' "$RESP" || fail "returning flag not set for long-absent viewer"
 pass "Phase 6 relationships OK — returning viewer recognised"
 
+# ========================================================================
+# PHASE 7 — emergent events: signals → scored, paced beats
+# ========================================================================
+say "Phase 7 — beats fire and are paced (not every tick)"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=16 TICK_MS=15 WORLD_START_HOUR=10 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 MOCK_SIGNAL=mood \
+  npm run -s worker >/tmp/elango-e2e-beats.log 2>&1 || { cat /tmp/elango-e2e-beats.log; fail "beat worker crashed"; }
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const evs = r.events || [];
+  const beats = evs.filter((e) => e.world);
+  if (!beats.length)                 { console.error("no beats fired"); process.exit(1); }
+  if (beats.length >= evs.length)    { console.error("beats not paced (fired every tick)"); process.exit(1); }
+  const b = beats[0];
+  if (b.act.storyTemplate !== b.world.text) { console.error("beat text not folded into the line"); process.exit(1); }
+  if (b.decide.mood !== "exhilarated")      { console.error("mood beat did not override mood"); process.exit(1); }
+  const maxHot = Math.max(...evs.map((e) => e.hotMs ?? 0));
+  if (maxHot >= 200)                 { console.error("hot path blew the budget:", maxHot); process.exit(1); }
+  console.log(`  ${beats.length}/${evs.length} ticks were beats — paced; hot stayed ${maxHot}ms`);
+' || fail "Phase 7 pacing check failed"
+pass "Phase 7 pacing OK"
+
+say "Phase 7 — a festival becomes a quest arc"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=3 TICK_MS=15 WORLD_START_HOUR=10 VOICE_LIMIT=0 MOCK_SIGNAL=quest \
+  npm run -s worker >/tmp/elango-e2e-quest.log 2>&1 || { cat /tmp/elango-e2e-quest.log; fail "quest worker crashed"; }
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!r.state?.quest)                       { console.error("no quest set"); process.exit(1); }
+  if (r.state.quest.targetCity !== "Madurai") { console.error("wrong quest target:", r.state.quest); process.exit(1); }
+  const q = (r.events || []).find((e) => e.world && e.world.beat === "quest");
+  if (!q)                                     { console.error("no quest beat in feed"); process.exit(1); }
+  console.log(`  quest: ${r.state.quest.text} (→ ${r.state.quest.targetCity})`);
+' || fail "Phase 7 quest check failed"
+pass "Phase 7 emergent events OK"
+
 say "ALL E2E CHECKS PASSED"
