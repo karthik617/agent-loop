@@ -12,6 +12,9 @@ import {
   type ChatStimulus,
   type WorldEvent,
   type BeatRef,
+  type Hands,
+  type Dreams,
+  type Eyes,
 } from "../db/schema";
 import { ROUTE } from "../journey/route";
 import type { TickResult } from "./tick";
@@ -36,7 +39,13 @@ export async function getOrInitWorldState(): Promise<WorldStateRow> {
 export async function commitTick(
   result: TickResult,
   hotMs: number,
-  pacing?: { world?: WorldEvent | null; lastBeatTick?: number; beatHistory?: BeatRef[] },
+  pacing?: {
+    world?: WorldEvent | null;
+    lastBeatTick?: number;
+    beatHistory?: BeatRef[];
+    hands?: Hands | null; // cold postcard (instant SVG → attached inline)
+    dreams?: Dreams | null;
+  },
 ): Promise<TickEventRow> {
   const [event] = await db
     .insert(tickEvent)
@@ -47,6 +56,8 @@ export async function commitTick(
       decide: result.decide,
       act: result.act,
       world: pacing?.world ?? null,
+      hands: pacing?.hands ?? null,
+      dreams: pacing?.dreams ?? null,
     })
     .returning();
 
@@ -120,6 +131,14 @@ export async function attachVoice(seq: number, voice: Voice): Promise<void> {
   await db
     .update(tickEvent)
     .set({ voice, amendedAt: new Date() })
+    .where(eq(tickEvent.seq, seq));
+}
+
+/** Attach the cold-tier eyes (VLM) observation to an already-emitted event. */
+export async function attachEyes(seq: number, eyes: Eyes): Promise<void> {
+  await db
+    .update(tickEvent)
+    .set({ eyes, amendedAt: new Date() })
     .where(eq(tickEvent.seq, seq));
 }
 

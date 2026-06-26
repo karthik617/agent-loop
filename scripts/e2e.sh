@@ -298,6 +298,7 @@ pass "Phase 7 emergent events OK"
 say "Phase 8 — peril triggers a rescue, a gift saves him"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+psql "DELETE FROM person WHERE handle='hero';" >/dev/null  # clean slate (person persists across runs)
 seed_tick() { MAX_TICKS=1 TICK_MS=10 WORLD_START_HOUR=10 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
 seed_tick                                                  # seed world_state
 psql "UPDATE world_state SET energy = 10;" >/dev/null      # drive him into peril
@@ -343,5 +344,31 @@ curl -s "${BASE}/api/state" | node -e '
   console.log(`  ${beats} beats fired, only ${voiced} earned voice (hourly cap 1)`);
 ' || fail "Phase 8 budget check failed"
 pass "Phase 8 budget guard OK"
+
+# ========================================================================
+# PHASE 9 — cold organs (pluggable; postcards on CPU, vision off by default)
+# ========================================================================
+say "Phase 9 — postcards at milestones; cold organs off don't disturb the loop"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+# no EYES_ENABLED → Eyes/Dreams stay off; the loop must be unaffected
+MAX_TICKS=14 TICK_MS=15 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 \
+  npm run -s worker >/tmp/elango-e2e-organs.log 2>&1 || { cat /tmp/elango-e2e-organs.log; fail "organs worker crashed"; }
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const evs = r.events || [];
+  const cards = evs.filter((e) => e.hands);
+  if (!cards.length)              { console.error("no postcards rendered at milestones"); process.exit(1); }
+  if (cards.length >= evs.length) { console.error("postcards fired every tick (not milestone-gated)"); process.exit(1); }
+  const c = cards[0];
+  if (!c.hands.dataUri.startsWith("data:image/svg")) { console.error("postcard is not a self-contained SVG"); process.exit(1); }
+  if (!c.hands.caption)            { console.error("postcard has no caption"); process.exit(1); }
+  // Eyes/Dreams are off on CPU by default — must not appear, loop must be intact
+  if (evs.some((e) => e.eyes))     { console.error("eyes fired though disabled"); process.exit(1); }
+  const maxHot = Math.max(...evs.map((e) => e.hotMs ?? 0));
+  if (maxHot >= 200)              { console.error("hot path blew budget with organs:", maxHot); process.exit(1); }
+  console.log(`  ${cards.length}/${evs.length} ticks got a postcard (milestone-gated); eyes off; hot ${maxHot}ms`);
+' || fail "Phase 9 cold-organs check failed"
+pass "Phase 9 cold organs OK"
 
 say "ALL E2E CHECKS PASSED"

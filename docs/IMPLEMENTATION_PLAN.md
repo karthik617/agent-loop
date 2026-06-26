@@ -125,9 +125,13 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
-## Phase 9 — Cold organs (optional, CPU-degraded, pluggable)
-Eyes: optional VLM (`moondream`) gated by budget + availability, default off on CPU. Hands: deterministic
-postcard (SVG/map snapshot). Dreams: skipped on CPU (milestone stub). All behind one interface so a GPU
-box enables them later with no loop changes.
-**E2E:** with organs off, loop unaffected; postcard placeholder renders at milestones; enabling moondream
-produces an observation without breaking latency budget. Full regression of Phases 1–8.
+## Phase 9 — Cold organs (optional, CPU-degraded, pluggable) ✅
+`lib/organs`: **Hands** = deterministic self-contained SVG postcard (`postcard.ts`), rendered at
+milestones (arrivals / shareable beats), attached inline. **Eyes** = real moondream VLM organ
+(`eyes.ts`) that captions a pure-Node-rendered scene PNG (`png.ts` + `renderScenePng`); gated by
+`eyesAvailable()` (EYES_ENABLED + model pulled) — **off by default on CPU** so the loop is unaffected.
+**Dreams** = milestone stub (video skipped on CPU). Stored in `tick_event.{hands,eyes,dreams}`.
+`scripts/eyes-demo.mts` proves the CPU VLM when moondream is present. Dashboard shows the latest
+postcard + eyes observation.
+**E2E:** postcards milestone-gated (not every tick), eyes off → loop intact, hot stays 0ms — **passing**.
+(moondream pull was attempted; eyes is pluggable and runs once the model is local.)

@@ -17,7 +17,7 @@
 import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
 import { sql } from "../lib/db";
-import { getOrInitWorldState, commitTick, attachVoice } from "../lib/brain/store";
+import { getOrInitWorldState, commitTick, attachVoice, attachEyes } from "../lib/brain/store";
 import { runTick, type Senses } from "../lib/brain/tick";
 import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
@@ -27,6 +27,8 @@ import { ROUTE, legTo } from "../lib/journey/route";
 import { consolidate } from "../lib/brain/sleep";
 import { gatherSignals, chooseBeat } from "../lib/events/engine";
 import { makeBudget } from "../lib/brain/budget";
+import { renderPostcard, renderScenePng } from "../lib/organs/postcard";
+import { eyesAvailable, observe } from "../lib/organs/eyes";
 
 loadEnv();
 
@@ -100,11 +102,43 @@ async function main() {
     const result = runTick(state, inWorldDate, senses, beatChoice.event);
     const hotMs = Math.round(performance.now() - t0);
 
+    // ---- cold tier: a postcard at milestones; dreams stubbed on CPU ----
+    const beat = beatChoice.event;
+    const milestone = result.decide.intent === "arriving" || (beat ? beat.score >= 0.6 : false);
+    const pCtx = {
+      city: result.perceive.city,
+      partOfDay: result.perceive.partOfDay,
+      weather: result.perceive.weather,
+      tempC: result.perceive.tempC,
+      totalKm: result.next.totalKm,
+      mood: result.decide.mood,
+    };
+    const hands = milestone ? renderPostcard(pCtx) : null;
+    const dreams = beat?.beat === "stakes" ? { note: "a dream reel would render here on a GPU" } : null;
+
     const event = await commitTick(result, hotMs, {
-      world: beatChoice.event,
+      world: beat,
       lastBeatTick: beatChoice.lastBeatTick,
       beatHistory: beatChoice.beatHistory,
+      hands,
+      dreams,
     });
+
+    // ---- cold tier: Eyes (VLM) — off by default on CPU; runs if EYES_ENABLED + moondream ----
+    if (milestone && (await eyesAvailable())) {
+      const png = renderScenePng(pCtx).toString("base64");
+      const job = observe(png)
+        .then((eyes) => {
+          if (eyes) {
+            return attachEyes(event.seq, eyes).then(() =>
+              console.log(`[worker]   ↳ eyes ${event.seq}: ${eyes.observation}`),
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => inflight.delete(job));
+      inflight.add(job);
+    }
     n += 1;
     const beatTag = beatChoice.event ? ` BEAT:${beatChoice.event.beat}(${beatChoice.event.score})` : "";
     console.log(

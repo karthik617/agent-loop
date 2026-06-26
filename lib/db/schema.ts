@@ -35,9 +35,9 @@ export const tickEvent = pgTable("tick_event", {
   // organs append asynchronously (Phase 3+); amendedAt advances on each append
   // so the SSE can push late organ results back to already-emitted events.
   voice: jsonb("voice").$type<Voice>(),
-  eyes: jsonb("eyes"),
-  hands: jsonb("hands"),
-  dreams: jsonb("dreams"),
+  eyes: jsonb("eyes").$type<Eyes>(), // cold: VLM observation (Phase 9, off on CPU by default)
+  hands: jsonb("hands").$type<Hands>(), // cold: a postcard at milestones (Phase 9)
+  dreams: jsonb("dreams").$type<Dreams>(), // cold++: video reel (skipped on CPU)
   world: jsonb("world").$type<WorldEvent>(), // the emergent beat that fired this tick (Phase 7)
   amendedAt: timestamp("amended_at", { withTimezone: true }),
 });
@@ -165,6 +165,19 @@ export interface Voice {
   text: string;
   model: string;
   ms: number; // generation latency
+}
+
+/** Cold-tier organ results (Phase 9). Each is optional + budget/availability gated. */
+export interface Hands {
+  dataUri: string; // a self-contained SVG postcard
+  caption: string;
+}
+export interface Eyes {
+  observation: string; // VLM caption (moondream); present only when the organ is enabled
+  model: string;
+}
+export interface Dreams {
+  note: string; // milestone marker; real video reel is skipped on CPU
 }
 
 /** The five beat types a real-world signal can become (spec 03). */

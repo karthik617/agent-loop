@@ -36,6 +36,8 @@ type Event = {
   act: { storyTemplate: string; energy: number; movedKm: number };
   voice: { text: string; model: string; ms: number } | null;
   world: { beat: string; text: string; score: number } | null;
+  hands: { dataUri: string; caption: string } | null;
+  eyes: { observation: string; model: string } | null;
 };
 
 const BEAT_STYLE: Record<string, string> = {
@@ -134,6 +136,8 @@ export default function Home() {
 
   const feed = useMemo(() => [...events].reverse(), [events]);
   const latest = feed[0];
+  const postcard = useMemo(() => feed.find((e) => e.hands)?.hands ?? null, [feed]);
+  const lastEyes = useMemo(() => feed.find((e) => e.eyes)?.eyes ?? null, [feed]);
 
   return (
     <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 text-neutral-100">
@@ -203,6 +207,16 @@ export default function Home() {
 
         {/* stats */}
         <section className="space-y-3">
+          {postcard && (
+            <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-900/60">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={postcard.dataUri} alt={postcard.caption} className="w-full" />
+              <div className="px-3 py-1.5 text-xs text-neutral-400">
+                📮 {postcard.caption}
+                {lastEyes && <span className="block text-neutral-500 italic">👁 {lastEyes.observation}</span>}
+              </div>
+            </div>
+          )}
           <Stat label="Where" value={state?.city ?? "—"} />
           <Stat
             label="Mood"
