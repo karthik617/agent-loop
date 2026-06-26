@@ -30,8 +30,9 @@ import { getLeg } from "../lib/journey/routing";
 import { consolidate } from "../lib/brain/sleep";
 import { gatherSignals, chooseBeat } from "../lib/events/engine";
 import { makeBudget } from "../lib/brain/budget";
-import { renderPostcard, renderScenePng } from "../lib/organs/postcard";
+import { renderPostcard } from "../lib/organs/postcard";
 import { eyesAvailable, observe } from "../lib/organs/eyes";
+import { getPlacePhoto, fetchImageBase64 } from "../lib/perceive/photo";
 
 loadEnv();
 
@@ -164,15 +165,23 @@ async function main() {
       console.log(`[worker]   ↳ poll @ ${forCity}: ${cands.join(", ")}`);
     }
 
-    // ---- cold tier: Eyes (VLM) — off by default on CPU; runs if EYES_ENABLED + moondream ----
+    // ---- real eyes: ensure a real photo of where he is (cached, async) ----
+    const pf2 = getPlacePhoto(result.perceive.city)
+      .catch(() => null)
+      .finally(() => inflight.delete(pf2));
+    inflight.add(pf2);
+
+    // ---- cold tier: Eyes (VLM) — looks at the REAL photo; off by default on CPU ----
     if (milestone && (await eyesAvailable())) {
-      const png = renderScenePng(pCtx).toString("base64");
-      const job = observe(png)
-        .then((eyes) => {
+      const job = getPlacePhoto(result.perceive.city)
+        .then(async (photo) => {
+          if (!photo) return;
+          const b64 = await fetchImageBase64(photo.url);
+          if (!b64) return;
+          const eyes = await observe(b64);
           if (eyes) {
-            return attachEyes(event.seq, eyes).then(() =>
-              console.log(`[worker]   ↳ eyes ${event.seq}: ${eyes.observation}`),
-            );
+            await attachEyes(event.seq, eyes);
+            console.log(`[worker]   ↳ eyes ${event.seq}: ${eyes.observation}`);
           }
         })
         .catch(() => {})

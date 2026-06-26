@@ -446,4 +446,32 @@ STEERED="$(docker compose exec -T db psql -U elango -d elango -tA -c \
 [ "$STEERED" = "t" ] || fail "vote did not steer the route (voted '$VOTECITY', not taken)"
 pass "Phase 11 votes steer OK — he headed to the voted city '$VOTECITY'"
 
+# ========================================================================
+# PHASE 12 — real eyes: a real photo of where he is
+# ========================================================================
+say "Phase 12 — real place photo via /api/photo"
+docker compose exec -T db psql -U elango -d elango -c "TRUNCATE place_photo;" >/dev/null
+# seed a known photo (deterministic; live Wikipedia fetch verified out-of-band)
+psql "INSERT INTO place_photo (city,url,credit,page_url,source) VALUES
+  ('Madurai','https://upload.wikimedia.org/x/madurai.jpg','Madurai · via Wikipedia','https://en.wikipedia.org/wiki/Madurai','wikipedia')
+  ON CONFLICT (city) DO NOTHING;" >/dev/null
+curl -s "${BASE}/api/photo?city=Madurai" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  if (!r.photo)                                 { console.error("no photo returned"); process.exit(1); }
+  if (!r.photo.url.startsWith("https://"))       { console.error("bad photo url"); process.exit(1); }
+  if (!/Wikipedia/.test(r.photo.credit))         { console.error("no credit"); process.exit(1); }
+  console.log(`  photo: ${r.photo.credit}`);
+' || fail "Phase 12 photo API failed"
+pass "real photo served + cached"
+
+say "Phase 12 — loop unaffected with photos offline; eyes stay off by default"
+docker compose exec -T db psql -U elango -d elango -c "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=5 TICK_MS=15 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 PHOTO_OFFLINE=1 VOICE_LIMIT=0 \
+  npm run -s worker >/tmp/elango-e2e-photo.log 2>&1 || { cat /tmp/elango-e2e-photo.log; fail "photo worker crashed"; }
+EYESN="$(psql "SELECT count(*) FROM tick_event WHERE eyes IS NOT NULL;")"
+EVN="$(psql "SELECT count(*) FROM tick_event;")"
+[ "${EVN:-0}" -ge 5 ] || fail "loop did not tick with photos offline (events=$EVN)"
+[ "$EYESN" = "0" ] || fail "eyes fired though disabled (eyes=$EYESN)"
+pass "Phase 12 real eyes OK — $EVN ticks, photos graceful offline, eyes off ($EYESN)"
+
 say "ALL E2E CHECKS PASSED"

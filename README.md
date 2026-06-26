@@ -10,7 +10,8 @@ memory & relationships, emergent events). See [`docs/IMPLEMENTATION_PLAN.md`](do
 
 - Node 20+, Docker, and a running [Ollama](https://ollama.com) daemon.
 - Pull the models: `ollama pull llama3.2:3b && ollama pull qwen2.5:7b && ollama pull nomic-embed-text`
-- Optional (cold-tier vision, off by default): `ollama pull moondream`, then run with `EYES_ENABLED=1`.
+- Optional (cold-tier vision, off by default): `ollama pull moondream`, then run with `EYES_ENABLED=1`
+  — the Eyes organ then captions the **real photo** of his current city (fetched from Wikipedia).
 
 ## Setup
 
