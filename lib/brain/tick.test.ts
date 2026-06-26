@@ -156,6 +156,35 @@ describe("runTick", () => {
     expect(done.act.storyTemplate).toMatch(/in time/i);
   });
 
+  it("folds a funded coffee into energy and reports it consumed (Phase 8)", () => {
+    const r = runTick(seed({ energy: 20, pendingEnergy: 25 }), daytime);
+    expect(r.consumed.energy).toBe(25);
+    expect(r.next.energy).toBeGreaterThan(20); // 20 + 25 - walk cost
+  });
+
+  it("a funded bus adds distance without burning extra energy", () => {
+    const walkOnly = runTick(seed({ energy: 80 }), daytime);
+    const withBus = runTick(seed({ energy: 80, pendingRideKm: 40 }), daytime);
+    expect(withBus.act.movedKm).toBeGreaterThan(walkOnly.act.movedKm);
+    expect(withBus.next.energy).toBeCloseTo(walkOnly.next.energy, 5);
+    expect(withBus.consumed.rideKm).toBe(40);
+  });
+
+  it("enters peril at low energy: desperate mood, help route, peril text", () => {
+    const r = runTick(seed({ energy: 10 }), daytime);
+    expect(r.next.needsHelp).toBe(true);
+    expect(r.next.peril).toBeTruthy();
+    expect(r.decide.mood).toBe("desperate");
+    expect(r.decide.route).toContain("voice");
+    expect(r.decide.spend).toBeGreaterThanOrEqual(0.7);
+  });
+
+  it("leaves peril once a gift restores energy", () => {
+    const r = runTick(seed({ energy: 10, pendingEnergy: 30 }), daytime);
+    expect(r.next.energy).toBeGreaterThan(15);
+    expect(r.next.needsHelp).toBe(false);
+  });
+
   it("stays calm and weather-silent when nothing is notable", () => {
     const calm: Senses = {
       weather: { tempC: 28, code: 0, text: "clear sky", notable: false, isDay: true, windKmh: 5 },

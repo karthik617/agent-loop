@@ -26,10 +26,15 @@ export const DEFAULT_TICK_CONFIG: TickConfig = {
   energyFloor: 5,
 };
 
+/** Below this energy, Elango is in peril and the audience is asked to help. */
+export const RESCUE_THRESHOLD = 15;
+
 export interface TickResult {
   perceive: Perceive;
   decide: Decide;
   act: Act;
+  // pending support amounts consumed this tick (commitTick decrements atomically)
+  consumed: { energy: number; rideKm: number };
   next: Pick<
     WorldStateRow,
     | "legIndex"
@@ -45,6 +50,8 @@ export interface TickResult {
     | "moodFlag"
     | "moodUntil"
     | "quest"
+    | "needsHelp"
+    | "peril"
   >;
 }
 
@@ -68,32 +75,34 @@ export function runTick(
   const tickCount = state.tickCount + 1;
   const seed = tickCount + state.city.length;
 
+  // viewer support folds in first: coffee/votes restore energy, a bus adds free km
+  const pendingEnergy = state.pendingEnergy ?? 0;
+  const rideKm = state.pendingRideKm ?? 0;
+  energy = Math.min(100, energy + pendingEnergy);
+
   let movedKm = 0;
   let arrived = false;
-
-  if (resting) {
-    energy = Math.min(100, energy + cfg.nightRecovery);
-  } else {
-    // advance along the current leg, carrying over into the next as needed
-    let remaining = cfg.walkKmPerTick;
-    while (remaining > 0) {
-      const legLen = Math.max(0.001, legKm(legIndex));
-      const kmLeftOnLeg = legLen * (1 - progress);
-      if (remaining < kmLeftOnLeg) {
-        progress += remaining / legLen;
-        movedKm += remaining;
-        remaining = 0;
-      } else {
-        movedKm += kmLeftOnLeg;
-        remaining -= kmLeftOnLeg;
-        legIndex = (legIndex + 1) % LEG_COUNT;
-        progress = 0;
-        arrived = true;
-      }
+  const walkKm = resting ? 0 : cfg.walkKmPerTick;
+  let remaining = walkKm + rideKm; // a bus ride covers ground even at rest
+  while (remaining > 0.0001) {
+    const legLen = Math.max(0.001, legKm(legIndex));
+    const kmLeftOnLeg = legLen * (1 - progress);
+    if (remaining < kmLeftOnLeg) {
+      progress += remaining / legLen;
+      movedKm += remaining;
+      remaining = 0;
+    } else {
+      movedKm += kmLeftOnLeg;
+      remaining -= kmLeftOnLeg;
+      legIndex = (legIndex + 1) % LEG_COUNT;
+      progress = 0;
+      arrived = true;
     }
-    totalKm += movedKm;
-    energy = Math.max(cfg.energyFloor, energy - movedKm * cfg.energyDecayPerKm);
   }
+  totalKm += movedKm;
+  // only the walked portion costs energy — the bus ride is free
+  if (resting) energy = Math.min(100, energy + cfg.nightRecovery);
+  else energy = Math.max(cfg.energyFloor, energy - walkKm * cfg.energyDecayPerKm);
 
   const pos = positionAt(legIndex, progress);
   const here = legFrom(legIndex); // last waypoint passed
@@ -133,6 +142,14 @@ export function runTick(
     }
   }
 
+  // ---- stakes: is he in peril and in need of the audience? ----
+  const needsHelp = (beat?.effect.needsHelp ?? false) || energy < RESCUE_THRESHOLD;
+  const peril = beat?.effect.needsHelp
+    ? beat.text
+    : energy < RESCUE_THRESHOLD
+      ? "Running on empty — Elango needs a coffee or a bus, badly."
+      : null;
+
   const hot = senses.weather ? senses.weather.tempC >= 36 : false;
   const normalMood = resting
     ? "sleepy"
@@ -141,9 +158,9 @@ export function runTick(
       : energy < 25 || hot
         ? "weary"
         : "content";
-  const mood = beatMood ?? normalMood;
+  const mood = beatMood ?? (needsHelp ? "desperate" : normalMood);
 
-  const intent = resting ? "resting" : arrived ? "arriving" : "walking";
+  const intent = needsHelp ? "struggling" : resting ? "resting" : arrived ? "arriving" : "walking";
 
   let baseLine: string;
   if (beat) baseLine = beat.text;
@@ -167,16 +184,22 @@ export function runTick(
   };
 
   // The Director wakes the Voice (warm) on the moments that deserve it: a beat,
-  // an arrival, a quest payoff, or a genuine mood shift. Calm walking stays free.
+  // an arrival, peril, a quest payoff, or a genuine mood shift. Calm walking stays free.
   const moodChanged = mood !== state.mood;
-  const route = beat || arrived || questDone || moodChanged ? ["voice"] : [];
+  const route = beat || arrived || questDone || needsHelp || moodChanged ? ["voice"] : [];
 
-  const decide: Decide = {
-    mood,
-    intent,
-    route,
-    spend: beat ? beat.score : 0, // budget guard consumes this in Phase 8
-  };
+  // emotion×shareability proxy — the budget guard spends here, not on every tick
+  const spend = beat
+    ? beat.score
+    : needsHelp
+      ? 0.7
+      : arrived
+        ? 0.45
+        : moodChanged
+          ? 0.3
+          : 0;
+
+  const decide: Decide = { mood, intent, route, spend };
 
   const act: Act = {
     movedKm: round(movedKm),
@@ -189,6 +212,7 @@ export function runTick(
     perceive,
     decide,
     act,
+    consumed: { energy: pendingEnergy, rideKm },
     next: {
       legIndex,
       progress,
@@ -203,6 +227,8 @@ export function runTick(
       moodFlag,
       moodUntil,
       quest,
+      needsHelp,
+      peril,
     },
   };
 }

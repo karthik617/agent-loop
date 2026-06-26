@@ -26,6 +26,7 @@ import { rememberFact } from "../lib/memory/facts";
 import { ROUTE, legTo } from "../lib/journey/route";
 import { consolidate } from "../lib/brain/sleep";
 import { gatherSignals, chooseBeat } from "../lib/events/engine";
+import { makeBudget } from "../lib/brain/budget";
 
 loadEnv();
 
@@ -42,6 +43,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // async warm-tier work in flight — drained before shutdown so it isn't cut off
 const inflight = new Set<Promise<unknown>>();
 let voiceCount = 0;
+
+// budget guard: only the big moments earn the (relatively) expensive Voice organ
+const budget = makeBudget({
+  hourlyCap: process.env.BUDGET_HOURLY ? Number(process.env.BUDGET_HOURLY) : Infinity,
+  minEmotion: process.env.BUDGET_MIN_EMOTION ? Number(process.env.BUDGET_MIN_EMOTION) : 0.25,
+});
 
 /** Deterministic in-world time for a given tick number. */
 export function worldClock(tickCount: number): Date {
@@ -117,8 +124,13 @@ async function main() {
       inflight.add(fact);
     }
 
-    // ---- warm tier: fan out the Voice organ asynchronously (off the hot path) ----
-    if (result.decide.route.includes("voice") && voiceCount < VOICE_LIMIT) {
+    // ---- warm tier: fan out the Voice organ, gated by the budget guard ----
+    if (
+      result.decide.route.includes("voice") &&
+      voiceCount < VOICE_LIMIT &&
+      budget.allow(result.decide.spend)
+    ) {
+      budget.record();
       voiceCount += 1;
       const job = narrate(result)
         .then(async (voice) => {
