@@ -125,6 +125,15 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
+## Phase 11 — Viewer votes steer the route ✅
+When Elango is heading to a city, a poll opens for **where to go after it**: `nearestCandidates` picks
+nearby fresh options (plus any active quest target), and the LLM **pitches each** (specialty + why visit,
+in his voice — `lib/organs/suggest.ts`, note fallback / `SUGGEST_OFFLINE`). Viewers vote (`POST /api/vote`,
+tallied in `poll_vote`); on arrival `chooseNextDestination` makes the **voted destination win outright**
+over quest/proximity. `world_state.poll` holds the open poll (migration 0007); `/api/poll` merges
+candidates + live tallies; the dashboard shows a vote panel with pitches + counts.
+**E2E:** poll opens with a pitch per candidate, votes tally, route steers to a non-default voted city — **passing**.
+
 ## Phase 10 — Dynamic path + live OpenStreetMap ✅
 The route is no longer a fixed straight-line loop. `lib/journey`: a **city pool** (`route.ts`); real
 **road geometry** from OSM via OSRM (`routing.ts`, keyless, cached in `leg_geometry` table, straight-line

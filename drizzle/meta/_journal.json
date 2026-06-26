@@ -50,6 +50,13 @@
       "when": 1782469711447,
       "tag": "0006_sleepy_exiles",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1782474330213,
+      "tag": "0007_big_black_tom",
+      "breakpoints": true
     }
   ]
 }
