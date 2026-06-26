@@ -1,4 +1,4 @@
-import type { Perceive, Decide, Act, WorldStateRow } from "../db/schema";
+import type { Perceive, Decide, Act, WorldStateRow, WorldEvent, Quest } from "../db/schema";
 import { legKm, legFrom, legTo, positionAt, LEG_COUNT } from "../journey/route";
 import { partOfDay, walkingLine, arrivingLine, restingLine } from "./templates";
 import { weatherAside, type WeatherObs } from "../perceive/weather";
@@ -32,7 +32,19 @@ export interface TickResult {
   act: Act;
   next: Pick<
     WorldStateRow,
-    "legIndex" | "progress" | "lat" | "lon" | "city" | "mood" | "energy" | "wallet" | "totalKm" | "tickCount"
+    | "legIndex"
+    | "progress"
+    | "lat"
+    | "lon"
+    | "city"
+    | "mood"
+    | "energy"
+    | "wallet"
+    | "totalKm"
+    | "tickCount"
+    | "moodFlag"
+    | "moodUntil"
+    | "quest"
   >;
 }
 
@@ -45,6 +57,7 @@ export function runTick(
   state: WorldStateRow,
   now: Date,
   senses: Senses = NO_SENSES,
+  beat: WorldEvent | null = null,
   cfg: TickConfig = DEFAULT_TICK_CONFIG,
 ): TickResult {
   const part = partOfDay(now.getHours());
@@ -87,23 +100,59 @@ export function runTick(
   const heading = legTo(legIndex); // next waypoint
   const city = arrived ? here.name : state.city || here.name;
 
+  // ---- emergent beat: mood override (a beat colours his mood for a while) ----
+  let moodFlag = state.moodFlag ?? null;
+  let moodUntil = state.moodUntil ?? 0;
+  let beatMood: string | null = null;
+  if (beat?.effect.mood) {
+    beatMood = beat.effect.mood;
+    moodFlag = beat.effect.mood;
+    moodUntil = tickCount + (beat.effect.moodTicks ?? 4);
+  } else if (moodUntil > tickCount && moodFlag) {
+    beatMood = moodFlag; // carry an in-progress mood beat
+  } else {
+    moodFlag = null;
+    moodUntil = 0;
+  }
+
+  // ---- emergent beat: quest lifecycle (a deadline arc across ticks) ----
+  let quest: Quest | null = state.quest ?? null;
+  let questDone = false;
+  if (beat && (beat.effect.questText || (beat.beat === "detour" && beat.effect.targetCity))) {
+    quest = {
+      text: beat.effect.questText ?? `Drawn toward ${beat.effect.targetCity}`,
+      targetCity: beat.effect.targetCity ?? city,
+      deadlineTick: beat.effect.questDeadlineTick ?? tickCount + 30,
+    };
+  } else if (quest) {
+    if (arrived && city === quest.targetCity) {
+      questDone = true;
+      quest = null;
+    } else if (tickCount > quest.deadlineTick) {
+      quest = null; // missed it
+    }
+  }
+
   const hot = senses.weather ? senses.weather.tempC >= 36 : false;
-  const mood = resting
+  const normalMood = resting
     ? "sleepy"
     : arrived
       ? "delighted"
       : energy < 25 || hot
         ? "weary"
         : "content";
+  const mood = beatMood ?? normalMood;
 
   const intent = resting ? "resting" : arrived ? "arriving" : "walking";
 
-  const baseLine = resting
-    ? restingLine(here, seed)
-    : arrived
-      ? arrivingLine(legFrom(legIndex), seed)
-      : walkingLine(part, heading, seed);
-  const aside = weatherAside(senses.weather); // grounded reaction, or ""
+  let baseLine: string;
+  if (beat) baseLine = beat.text;
+  else if (questDone) baseLine = `Made it to ${city} — right in time! ${arrivingLine(legFrom(legIndex), seed)}`;
+  else if (resting) baseLine = restingLine(here, seed);
+  else if (arrived) baseLine = arrivingLine(legFrom(legIndex), seed);
+  else baseLine = walkingLine(part, heading, seed);
+  // a beat already speaks for itself; don't double up the weather aside
+  const aside = beat ? "" : weatherAside(senses.weather);
   const storyTemplate = aside ? `${baseLine} ${aside}` : baseLine;
 
   const perceive: Perceive = {
@@ -117,16 +166,16 @@ export function runTick(
     memory: [], // recall lands in Phase 5
   };
 
-  // The Director wakes the Voice (warm) on the moments that deserve it: an
-  // arrival, or a genuine mood shift. Calm walking stays template-only and free.
+  // The Director wakes the Voice (warm) on the moments that deserve it: a beat,
+  // an arrival, a quest payoff, or a genuine mood shift. Calm walking stays free.
   const moodChanged = mood !== state.mood;
-  const route = arrived || moodChanged ? ["voice"] : [];
+  const route = beat || arrived || questDone || moodChanged ? ["voice"] : [];
 
   const decide: Decide = {
     mood,
     intent,
     route,
-    spend: 0,
+    spend: beat ? beat.score : 0, // budget guard consumes this in Phase 8
   };
 
   const act: Act = {
@@ -151,6 +200,9 @@ export function runTick(
       wallet,
       totalKm,
       tickCount,
+      moodFlag,
+      moodUntil,
+      quest,
     },
   };
 }

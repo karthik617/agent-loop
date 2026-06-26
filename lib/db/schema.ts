@@ -37,6 +37,7 @@ export const tickEvent = pgTable("tick_event", {
   eyes: jsonb("eyes"),
   hands: jsonb("hands"),
   dreams: jsonb("dreams"),
+  world: jsonb("world").$type<WorldEvent>(), // the emergent beat that fired this tick (Phase 7)
   amendedAt: timestamp("amended_at", { withTimezone: true }),
 });
 
@@ -52,6 +53,12 @@ export const worldState = pgTable("world_state", {
   wallet: integer("wallet").notNull().default(0),
   totalKm: real("total_km").notNull().default(0),
   tickCount: integer("tick_count").notNull().default(0),
+  // emergent-events pacing + state (Phase 7)
+  moodFlag: text("mood_flag"), // beat-imposed mood, while active
+  moodUntil: integer("mood_until").notNull().default(0), // tick the mood beat expires
+  lastBeatTick: integer("last_beat_tick").notNull().default(0),
+  beatHistory: jsonb("beat_history").$type<BeatRef[]>().notNull().default([]),
+  quest: jsonb("quest").$type<Quest>(),
   startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -152,6 +159,38 @@ export interface Voice {
   text: string;
   model: string;
   ms: number; // generation latency
+}
+
+/** The five beat types a real-world signal can become (spec 03). */
+export type Beat = "reaction" | "mood" | "detour" | "quest" | "stakes";
+
+/** The one beat the Director chose for a tick — folds into DECIDE, written as an episode. */
+export interface WorldEvent {
+  signalKey: string;
+  beat: Beat;
+  text: string; // the narrative hook
+  score: number; // storyScore that cleared the threshold
+  effect: {
+    mood?: string;
+    moodTicks?: number;
+    questText?: string;
+    questDeadlineTick?: number;
+    targetCity?: string;
+    needsHelp?: boolean; // STAKES → consumed by the support loop (Phase 8)
+  };
+}
+
+/** A multi-tick arc with a deadline (spec 03's QUEST). */
+export interface Quest {
+  text: string;
+  targetCity: string;
+  deadlineTick: number;
+}
+
+/** Recent beat, for novelty/cooldown pacing. */
+export interface BeatRef {
+  key: string;
+  tick: number;
 }
 
 export type WorldStateRow = typeof worldState.$inferSelect;

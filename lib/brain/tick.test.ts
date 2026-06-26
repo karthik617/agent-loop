@@ -17,6 +17,11 @@ function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
     wallet: 0,
     totalKm: 0,
     tickCount: 0,
+    moodFlag: null,
+    moodUntil: 0,
+    lastBeatTick: 0,
+    beatHistory: [],
+    quest: null,
     startedAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -102,6 +107,53 @@ describe("runTick", () => {
     const r = runTick(seed({ mood: "content" }), daytime, hot);
     expect(r.decide.mood).toBe("weary");
     expect(r.decide.route).toContain("voice");
+  });
+
+  it("folds an emergent mood beat into mood + story + route (Phase 7)", () => {
+    const beat = {
+      signalKey: "weather:thunderstorm",
+      beat: "mood" as const,
+      text: "Thunder splits the sky — Elango stands grinning, drenched and alive.",
+      score: 0.8,
+      effect: { mood: "exhilarated", moodTicks: 4 },
+    };
+    const r = runTick(seed(), daytime, undefined, beat);
+    expect(r.act.storyTemplate).toBe(beat.text); // beat speaks for the tick
+    expect(r.decide.mood).toBe("exhilarated"); // mood overridden
+    expect(r.decide.route).toContain("voice");
+    expect(r.next.moodFlag).toBe("exhilarated");
+    expect(r.next.moodUntil).toBe(5); // tick 1 + 4
+  });
+
+  it("carries a mood beat forward, then lets it expire", () => {
+    const carrying = seed({ moodFlag: "exhilarated", moodUntil: 3, tickCount: 1 });
+    const r1 = runTick(carrying, daytime); // tick 2, still < 3
+    expect(r1.decide.mood).toBe("exhilarated");
+    const expiring = seed({ moodFlag: "exhilarated", moodUntil: 3, tickCount: 3 });
+    const r2 = runTick(expiring, daytime); // tick 4, past 3 → back to normal
+    expect(r2.decide.mood).not.toBe("exhilarated");
+    expect(r2.next.moodFlag).toBeNull();
+  });
+
+  it("starts a quest beat and completes it on arrival at the target", () => {
+    const questBeat = {
+      signalKey: "festival:Pongal",
+      beat: "quest" as const,
+      text: "Pongal is 3 days away in Mahabalipuram — can I make it?",
+      score: 0.6,
+      effect: { questText: "Reach Mahabalipuram for Pongal", targetCity: ROUTE[1].name, questDeadlineTick: 50 },
+    };
+    const started = runTick(seed(), daytime, undefined, questBeat);
+    expect(started.next.quest?.targetCity).toBe(ROUTE[1].name);
+
+    // arriving at the target on a later tick completes the quest
+    const arriving = seed({
+      progress: 0.99,
+      quest: { text: "Reach Mahabalipuram for Pongal", targetCity: ROUTE[1].name, deadlineTick: 50 },
+    });
+    const done = runTick(arriving, daytime);
+    expect(done.next.quest).toBeNull();
+    expect(done.act.storyTemplate).toMatch(/in time/i);
   });
 
   it("stays calm and weather-silent when nothing is notable", () => {

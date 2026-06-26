@@ -10,6 +10,8 @@ import {
   type Decide,
   type Act,
   type ChatStimulus,
+  type WorldEvent,
+  type BeatRef,
 } from "../db/schema";
 import { ROUTE } from "../journey/route";
 import type { TickResult } from "./tick";
@@ -31,21 +33,31 @@ export async function getOrInitWorldState(): Promise<WorldStateRow> {
 }
 
 /** Persist one tick: append the immutable event, advance the mutable state. */
-export async function commitTick(result: TickResult, hotMs: number): Promise<TickEventRow> {
+export async function commitTick(
+  result: TickResult,
+  hotMs: number,
+  pacing?: { world?: WorldEvent | null; lastBeatTick?: number; beatHistory?: BeatRef[] },
+): Promise<TickEventRow> {
   const [event] = await db
     .insert(tickEvent)
     .values({
-      kind: "tick",
+      kind: pacing?.world ? "world" : "tick",
       hotMs,
       perceive: result.perceive,
       decide: result.decide,
       act: result.act,
+      world: pacing?.world ?? null,
     })
     .returning();
 
   await db
     .update(worldState)
-    .set({ ...result.next, updatedAt: new Date() })
+    .set({
+      ...result.next,
+      ...(pacing?.lastBeatTick !== undefined ? { lastBeatTick: pacing.lastBeatTick } : {}),
+      ...(pacing?.beatHistory !== undefined ? { beatHistory: pacing.beatHistory } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(worldState.id, SINGLETON));
 
   return event;

@@ -23,8 +23,9 @@ import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
 import { narrate } from "../lib/organs/voice";
 import { rememberFact } from "../lib/memory/facts";
-import { ROUTE } from "../lib/journey/route";
+import { ROUTE, legTo } from "../lib/journey/route";
 import { consolidate } from "../lib/brain/sleep";
+import { gatherSignals, chooseBeat } from "../lib/events/engine";
 
 loadEnv();
 
@@ -68,21 +69,40 @@ async function main() {
     prevDay = day;
 
     // ---- perceive: real senses (cached weather + computed moon), off the hot timer ----
+    const tick = state.tickCount + 1;
+    const inWorldDate = worldClock(tick);
     const senses: Senses = {
       weather: await getWeather(state.lat, state.lon),
       moon: moonPhase(new Date()),
     };
 
+    // ---- emergent events: ingest signals → score → Director picks ≤1 beat ----
+    const signals = gatherSignals({
+      state,
+      tick,
+      weather: senses.weather,
+      inWorldDate,
+      nextCity: legTo(state.legIndex),
+      ticksPerDay: Math.max(1, Math.round(1440 / WORLD_MIN_PER_TICK)),
+      mock: process.env.MOCK_SIGNAL,
+    });
+    const beatChoice = chooseBeat(signals, state, tick);
+
     // ---- hot path: pure compute, timed against the liveness budget ----
     const t0 = performance.now();
-    const result = runTick(state, worldClock(state.tickCount + 1), senses);
+    const result = runTick(state, inWorldDate, senses, beatChoice.event);
     const hotMs = Math.round(performance.now() - t0);
 
-    const event = await commitTick(result, hotMs);
+    const event = await commitTick(result, hotMs, {
+      world: beatChoice.event,
+      lastBeatTick: beatChoice.lastBeatTick,
+      beatHistory: beatChoice.beatHistory,
+    });
     n += 1;
+    const beatTag = beatChoice.event ? ` BEAT:${beatChoice.event.beat}(${beatChoice.event.score})` : "";
     console.log(
       `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} @ ${result.perceive.city} ` +
-        `e=${result.act.energy} w=${result.perceive.weather ?? "n/a"} route=[${result.decide.route}] hot=${hotMs}ms :: ${result.act.storyTemplate}`,
+        `e=${result.act.energy} mood=${result.decide.mood}${beatTag} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
 
     // ---- memory: distil a place fact on arrival (async, embedded for recall) ----
