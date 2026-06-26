@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { polylineKm, positionAlong, haversineKm } from "./geo";
-import { chooseNextDestination } from "./destinations";
+import { chooseNextDestination, nearestCandidates } from "./destinations";
 import { CITIES } from "./route";
 
 describe("polyline geometry", () => {
@@ -28,6 +28,20 @@ describe("chooseNextDestination", () => {
     expect(next).toBe("Madurai");
   });
 
+  it("lets the audience vote override quest and proximity (Phase 11)", () => {
+    const next = chooseNextDestination("Chennai", {
+      votedTarget: "Rameswaram",
+      questTarget: "Madurai", // a quest is active…
+      visited: [],
+    });
+    expect(next).toBe("Rameswaram"); // …but the vote wins
+  });
+
+  it("ignores an invalid voted target and falls back", () => {
+    const next = chooseNextDestination("Chennai", { votedTarget: "Atlantis", questTarget: "Madurai" });
+    expect(next).toBe("Madurai");
+  });
+
   it("never picks the city it's already in", () => {
     const next = chooseNextDestination("Chennai", { visited: [] });
     expect(next).not.toBe("Chennai");
@@ -45,5 +59,19 @@ describe("chooseNextDestination", () => {
     const next = chooseNextDestination("Chennai", { visited });
     // Mahabalipuram was just visited → freshness penalised, another city wins
     expect(next).not.toBe("Mahabalipuram");
+  });
+});
+
+describe("nearestCandidates (the poll options)", () => {
+  it("offers k nearby cities, never the current one", () => {
+    const cands = nearestCandidates("Chennai", { visited: [], k: 3 });
+    expect(cands).toHaveLength(3);
+    expect(cands).not.toContain("Chennai");
+    cands.forEach((c) => expect(CITIES.some((x) => x.name === c)).toBe(true));
+  });
+
+  it("always includes an active quest target so it can be voted up", () => {
+    const cands = nearestCandidates("Chennai", { visited: [], questTarget: "Kanyakumari", k: 3 });
+    expect(cands).toContain("Kanyakumari");
   });
 });

@@ -83,6 +83,13 @@ describe("runTick", () => {
     expect(r.next.progress).toBe(0);
   });
 
+  it("follows the audience vote for the next destination (Phase 11)", () => {
+    // arriving at TO, the voted target steers where he heads next
+    const r = runTick(seed({ progress: 0.99 }), daytime, undefined, null, undefined, "Madurai");
+    expect(r.next.fromCity).toBe(TO);
+    expect(r.next.toCity).toBe("Madurai");
+  });
+
   it("never drops below the energy floor", () => {
     const r = runTick(seed({ energy: 5.1 }), daytime);
     expect(r.next.energy).toBeGreaterThanOrEqual(DEFAULT_TICK_CONFIG.energyFloor);

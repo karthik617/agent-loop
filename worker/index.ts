@@ -17,8 +17,10 @@
 import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
 import { sql } from "../lib/db";
-import { getOrInitWorldState, commitTick, attachVoice, attachEyes } from "../lib/brain/store";
+import { getOrInitWorldState, commitTick, attachVoice, attachEyes, topVote, setPoll, enrichPoll } from "../lib/brain/store";
 import { runTick, type Senses } from "../lib/brain/tick";
+import { nearestCandidates } from "../lib/journey/destinations";
+import { pitchCandidates } from "../lib/organs/suggest";
 import { getWeather } from "../lib/perceive/weather";
 import { moonPhase } from "../lib/perceive/sky";
 import { narrate } from "../lib/organs/voice";
@@ -101,9 +103,12 @@ async function main() {
     });
     const beatChoice = chooseBeat(signals, state, tick);
 
+    // ---- audience steering: the leading vote for the city he's arriving at ----
+    const votedTarget = await topVote(state.toCity);
+
     // ---- hot path: pure compute, timed against the liveness budget ----
     const t0 = performance.now();
-    const result = runTick(state, inWorldDate, senses, beatChoice.event, leg);
+    const result = runTick(state, inWorldDate, senses, beatChoice.event, leg, votedTarget);
     const hotMs = Math.round(performance.now() - t0);
 
     // ---- cold tier: a postcard at milestones; dreams stubbed on CPU ----
@@ -135,6 +140,28 @@ async function main() {
         .catch(() => {})
         .finally(() => inflight.delete(pf));
       inflight.add(pf);
+    }
+
+    // ---- votes: open a "where next?" poll for the city he's now heading to ----
+    if (state.poll?.forCity !== result.next.toCity) {
+      const forCity = result.next.toCity;
+      const cands = nearestCandidates(forCity, {
+        visited: result.next.visited,
+        questTarget: result.next.quest?.targetCity ?? null,
+        k: 3,
+      });
+      // open immediately with grounded notes (votable at once), then LLM-enrich the pitches
+      await setPoll({
+        forCity,
+        candidates: cands.map((c) => ({ city: c, pitch: cityByName(c)?.note ?? "" })),
+        openedTick: result.next.tickCount,
+      });
+      const pj = pitchCandidates(cands)
+        .then((p) => enrichPoll(forCity, p))
+        .catch(() => {})
+        .finally(() => inflight.delete(pj));
+      inflight.add(pj);
+      console.log(`[worker]   ↳ poll @ ${forCity}: ${cands.join(", ")}`);
     }
 
     // ---- cold tier: Eyes (VLM) — off by default on CPU; runs if EYES_ENABLED + moondream ----

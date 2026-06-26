@@ -86,6 +86,7 @@ export function runTick(
   senses: Senses = NO_SENSES,
   beat: WorldEvent | null = null,
   leg?: Leg,
+  votedTarget: string | null = null,
   cfg: TickConfig = DEFAULT_TICK_CONFIG,
 ): TickResult {
   const part = partOfDay(now.getHours());
@@ -234,6 +235,7 @@ export function runTick(
     visited = [...visited, toCity].slice(-20);
     fromCity = toCity;
     toCity = chooseNextDestination(fromCity, {
+      votedTarget, // the audience's pick wins (Phase 11)
       questTarget: quest?.targetCity ?? null,
       visited,
       seed: tickCount,

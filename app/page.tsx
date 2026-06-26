@@ -78,6 +78,16 @@ export default function Home() {
 
   const [me, setMe] = useState<{ handle: string; bond: string; summary: string } | null>(null);
   const [diary, setDiary] = useState<{ id: number; day: string; text: string }[]>([]);
+  const [poll, setPoll] = useState<{
+    forCity: string;
+    candidates: { city: string; pitch: string; votes: number }[];
+  } | null>(null);
+
+  const loadPoll = () =>
+    fetch("/api/poll")
+      .then((r) => r.json())
+      .then((d) => setPoll(d.poll))
+      .catch(() => {});
 
   useEffect(() => {
     fetch("/api/session").catch(() => {}); // ensure the durable cookie
@@ -89,7 +99,20 @@ export default function Home() {
       .then((r) => r.json())
       .then((d) => setDiary(d.entries ?? []))
       .catch(() => {});
+    loadPoll();
+    const id = setInterval(loadPoll, 4000); // refresh pitches + live tallies
+    return () => clearInterval(id);
   }, []);
+
+  async function vote(city: string) {
+    localStorage.setItem("elango_handle", handle);
+    await fetch("/api/vote", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ city, handle }),
+    }).catch(() => {});
+    loadPoll();
+  }
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -172,6 +195,29 @@ export default function Home() {
             <button onClick={() => support("bus")} className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white">
               🚌 Bus
             </button>
+          </div>
+        </div>
+      )}
+
+      {poll && poll.candidates.length > 0 && (
+        <div className="mb-4 rounded-lg border border-sky-900/60 bg-sky-950/30 p-3">
+          <div className="mb-2 text-sm font-medium text-sky-200">
+            🗳 Where should Elango head after {poll.forCity}? <span className="text-sky-400/70">— you decide</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {poll.candidates.map((c) => (
+              <button
+                key={c.city}
+                onClick={() => vote(c.city)}
+                className="rounded-lg border border-neutral-800 bg-neutral-900/60 p-3 text-left hover:border-sky-600"
+              >
+                <div className="flex items-baseline justify-between">
+                  <span className="font-medium text-neutral-100">{c.city}</span>
+                  <span className="text-xs text-sky-300">{c.votes} ▲</span>
+                </div>
+                <p className="mt-1 text-xs leading-snug text-neutral-400">{c.pitch}</p>
+              </button>
+            ))}
           </div>
         </div>
       )}
@@ -289,9 +335,7 @@ export default function Home() {
         <button onClick={() => support("bus")} className="rounded border border-neutral-700 px-2 py-1 hover:border-sky-600">
           🚌 Bus
         </button>
-        <button onClick={() => support("vote")} className="rounded border border-neutral-700 px-2 py-1 hover:border-emerald-600">
-          👏 Cheer
-        </button>
+        <span className="text-neutral-600">· steer his route with the vote above 🗳</span>
       </div>
 
       {/* feed */}

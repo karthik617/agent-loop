@@ -408,4 +408,42 @@ curl -s "${BASE}/api/route" | node -e '
 dashboard_ok || fail "dashboard did not render"
 pass "Phase 10 dynamic map OK"
 
+# ========================================================================
+# PHASE 11 — viewer votes steer the next destination
+# ========================================================================
+say "Phase 11 — a poll opens with pitched candidates"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state; TRUNCATE leg_geometry; TRUNCATE poll_vote;" >/dev/null
+SEEDW="MAX_TICKS=1 TICK_MS=10 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0"
+env $SEEDW npm run -s worker >/dev/null 2>&1 || fail "seed worker crashed"
+POLL="$(curl -s "${BASE}/api/poll")"
+VOTECITY="$(node -e '
+  const r = JSON.parse(process.argv[1]);
+  const p = r.poll;
+  if (!p || !p.candidates || p.candidates.length < 2) { console.error("no poll with candidates"); process.exit(1); }
+  if (!p.candidates.every((c) => c.pitch)) { console.error("a candidate has no pitch"); process.exit(1); }
+  // pick the LAST candidate (not the nearest default) to prove steering
+  process.stdout.write(p.candidates[p.candidates.length - 1].city);
+' "$POLL")" || fail "Phase 11 poll check failed: $POLL"
+pass "poll open — voting for '$VOTECITY' (a non-default option)"
+
+say "Phase 11 — votes are tallied and steer his route"
+JARV=/tmp/elango-e2e-voter.txt
+for n in 1 2 3; do
+  curl -s -c "$JARV" -b "$JARV" -X POST "${BASE}/api/vote" \
+    -H 'content-type: application/json' \
+    -d "$(node -e 'console.log(JSON.stringify({city:process.argv[1],handle:"voter"}))' "$VOTECITY")" >/dev/null
+done
+curl -s "${BASE}/api/poll" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  const c = r.poll.candidates.find((c) => c.city === process.argv[1]);
+  if (!c || c.votes < 1) { console.error("votes not tallied"); process.exit(1); }
+' "$VOTECITY" || fail "votes not tallied"
+# let him reach the decision city and pick the voted destination
+env MAX_TICKS=8 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1 || fail "route worker crashed"
+STEERED="$(docker compose exec -T db psql -U elango -d elango -tA -c \
+  "SELECT (to_city = '$VOTECITY') OR (visited ? '$VOTECITY') FROM world_state;")"
+[ "$STEERED" = "t" ] || fail "vote did not steer the route (voted '$VOTECITY', not taken)"
+pass "Phase 11 votes steer OK — he headed to the voted city '$VOTECITY'"
+
 say "ALL E2E CHECKS PASSED"

@@ -32,7 +32,9 @@ Useful worker env: `TICK_MS` (interval), `WORLD_MIN_PER_TICK` (in-world time per
 `MAX_TICKS` (stop after N — for demos/tests), `ROUTING_OFFLINE=1` (straight-line legs, no OSRM),
 `OSRM_HOST` (override the router). The path is dynamic — Elango fetches real OSM road geometry
 between cities (cached in Postgres) and picks his next destination on arrival; the dashboard shows it
-on an interactive OpenStreetMap.
+on an interactive OpenStreetMap. **Viewers steer the route**: a poll of LLM-pitched nearby options opens
+each leg (`/api/poll`), viewers vote (`/api/vote`), and the winner becomes his next stop. `SUGGEST_OFFLINE=1`
+skips the pitch LLM calls (notes instead) for fast/offline runs.
 
 Endpoints: `GET /api/health` · `GET /api/state` · `GET /api/stream` (SSE).
 
