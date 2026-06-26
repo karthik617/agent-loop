@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ROUTE } from "@/lib/journey/route";
+import dynamic from "next/dynamic";
+
+// Leaflet touches `window`, so load the map client-side only.
+const ElangoMap = dynamic(() => import("./ElangoMap"), {
+  ssr: false,
+  loading: () => <div className="h-[320px] w-full animate-pulse rounded-lg bg-neutral-900" />,
+});
 
 type State = {
   city: string;
@@ -190,7 +196,7 @@ export default function Home() {
       <div className="grid gap-5 md:grid-cols-[1fr_320px]">
         {/* map + current line */}
         <section className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-4">
-          <RouteMap pos={state} />
+          <ElangoMap pos={state ? { lat: state.lat, lon: state.lon, city: state.city } : null} />
           {latest && (
             <p className="mt-4 text-lg leading-relaxed">
               <span className="mr-2">{MOOD_EMOJI[latest.decide.mood] ?? "•"}</span>
@@ -365,62 +371,5 @@ function Stat({ label, value }: { label: string; value: string }) {
       <div className="text-xs text-neutral-400">{label}</div>
       <div className="text-lg font-medium">{value}</div>
     </div>
-  );
-}
-
-/** Tiny SVG map of the route with Elango's current position. */
-function RouteMap({ pos }: { pos: State | null }) {
-  const W = 600;
-  const H = 320;
-  const pad = 24;
-  const bounds = useMemo(
-    () =>
-      ROUTE.reduce(
-        (b, w) => ({
-          minLat: Math.min(b.minLat, w.lat),
-          maxLat: Math.max(b.maxLat, w.lat),
-          minLon: Math.min(b.minLon, w.lon),
-          maxLon: Math.max(b.maxLon, w.lon),
-        }),
-        { minLat: 90, maxLat: -90, minLon: 180, maxLon: -180 },
-      ),
-    [],
-  );
-
-  const project = (lat: number, lon: number) => {
-    const x = pad + ((lon - bounds.minLon) / (bounds.maxLon - bounds.minLon)) * (W - 2 * pad);
-    const y = pad + ((bounds.maxLat - lat) / (bounds.maxLat - bounds.minLat)) * (H - 2 * pad);
-    return { x, y };
-  };
-
-  const pts = ROUTE.map((w) => project(w.lat, w.lon));
-  const me = pos ? project(pos.lat, pos.lon) : null;
-
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Elango's route">
-      <polyline
-        points={pts.map((p) => `${p.x},${p.y}`).join(" ")}
-        fill="none"
-        stroke="#3f3f46"
-        strokeWidth={2}
-        strokeDasharray="4 4"
-      />
-      {ROUTE.map((w, i) => (
-        <g key={w.name}>
-          <circle cx={pts[i].x} cy={pts[i].y} r={3.5} fill="#71717a" />
-          <text x={pts[i].x + 6} y={pts[i].y + 3} fontSize={9} fill="#a1a1aa">
-            {w.name}
-          </text>
-        </g>
-      ))}
-      {me && (
-        <g>
-          <circle cx={me.x} cy={me.y} r={8} fill="#10b981" opacity={0.25}>
-            <animate attributeName="r" values="8;14;8" dur="2s" repeatCount="indefinite" />
-          </circle>
-          <circle cx={me.x} cy={me.y} r={5} fill="#10b981" />
-        </g>
-      )}
-    </svg>
   );
 }

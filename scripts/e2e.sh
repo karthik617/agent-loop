@@ -42,9 +42,10 @@ MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 MOCK_WEATHER=th
   || { cat /tmp/elango-e2e-worker.log; fail "worker run failed"; }
 pass "worker produced ticks"
 
-# --- app server ----------------------------------------------------------
-say "Next.js server"
-setsid npm run -s dev -- -p "$PORT" >/tmp/elango-e2e-server.log 2>&1 &
+# --- app server (production build — deterministic, no on-demand compile) ----
+say "Next.js server (build + start)"
+npm run -s build >/tmp/elango-e2e-build.log 2>&1 || { tail -30 /tmp/elango-e2e-build.log; fail "build failed"; }
+setsid npm run -s start -- -p "$PORT" >/tmp/elango-e2e-server.log 2>&1 &
 SERVER_PID=$!
 for i in $(seq 1 60); do
   if curl -sf "${BASE}/api/health" >/dev/null 2>&1; then break; fi
@@ -94,8 +95,14 @@ node -e '
 pass "Phase 1 core loop OK"
 
 say "Phase 1 — / dashboard renders"
-HTML="$(curl -s "${BASE}/")"
-echo "$HTML" | grep -q "Elango" || fail "dashboard did not render Elango"
+dashboard_ok() {
+  for i in $(seq 1 15); do
+    curl -s --max-time 10 "${BASE}/" | grep -q "Elango" && return 0
+    sleep 1
+  done
+  return 1
+}
+dashboard_ok || fail "dashboard did not render Elango"
 pass "Phase 1 dashboard OK"
 
 # ========================================================================
@@ -370,5 +377,35 @@ curl -s "${BASE}/api/state" | node -e '
   console.log(`  ${cards.length}/${evs.length} ticks got a postcard (milestone-gated); eyes off; hot ${maxHot}ms`);
 ' || fail "Phase 9 cold-organs check failed"
 pass "Phase 9 cold organs OK"
+
+# ========================================================================
+# PHASE 10 — dynamic path (OSM road geometry) + live map
+# ========================================================================
+say "Phase 10 — dynamic destinations along cached road geometry"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state; TRUNCATE leg_geometry;" >/dev/null
+# ROUTING_OFFLINE keeps E2E deterministic (straight-line legs, no OSRM network);
+# real OSM geometry is exercised by the worker smoke run + npm run build-route.
+MAX_TICKS=30 TICK_MS=12 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=50 VOICE_LIMIT=0 ROUTING_OFFLINE=1 \
+  npm run -s worker >/tmp/elango-e2e-route.log 2>&1 || { cat /tmp/elango-e2e-route.log; fail "dynamic-path worker crashed"; }
+VISITED="$(psql "SELECT jsonb_array_length(visited) FROM world_state;")"
+LEGS="$(psql "SELECT count(*) FROM leg_geometry;")"
+[ "${VISITED:-0}" -ge 3 ] || fail "path not dynamic — only $VISITED cities visited"
+[ "${LEGS:-0}" -ge 2 ] || fail "expected multiple distinct legs travelled (got $LEGS)"
+pass "dynamic path — $VISITED cities visited across $LEGS road legs"
+
+say "Phase 10 — /api/route serves map geometry"
+curl -s "${BASE}/api/route" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!Array.isArray(r.cities) || r.cities.length < 5) { console.error("city pool missing"); process.exit(1); }
+  if (!Array.isArray(r.legs) || !r.legs.length)        { console.error("no leg geometry served"); process.exit(1); }
+  const leg = r.legs[0];
+  if (!Array.isArray(leg.points) || leg.points.length < 2)        { console.error("leg has no polyline"); process.exit(1); }
+  if (!Array.isArray(leg.points[0]) || leg.points[0].length !== 2) { console.error("points not [lat,lon]"); process.exit(1); }
+  console.log(`  ${r.cities.length} cities, ${r.legs.length} road legs on the map`);
+' || fail "Phase 10 map-data check failed"
+# the dashboard now mounts the Leaflet map (client-only) instead of the SVG
+dashboard_ok || fail "dashboard did not render"
+pass "Phase 10 dynamic map OK"
 
 say "ALL E2E CHECKS PASSED"

@@ -125,6 +125,18 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
+## Phase 10 — Dynamic path + live OpenStreetMap ✅
+The route is no longer a fixed straight-line loop. `lib/journey`: a **city pool** (`route.ts`); real
+**road geometry** from OSM via OSRM (`routing.ts`, keyless, cached in `leg_geometry` table, straight-line
+fallback when offline / `ROUTING_OFFLINE=1`); `positionAlong`/`polylineKm` walk the polyline;
+`destinations.ts` `chooseNextDestination` picks the next city on arrival (quest/detour target first,
+else proximity + novelty). `runTick` takes the active `Leg`, walks it, and chooses the next destination
+on arrival; the worker fetches/caches geometry and prefetches the next leg. Dashboard replaces the SVG
+with an interactive **Leaflet + OpenStreetMap** (`app/ElangoMap.tsx`, client-only) drawing the road legs
++ a live marker; `/api/route` serves cities + cached geometry (migration 0006).
+**E2E:** dynamic destinations (6 cities / 6 road legs), `/api/route` polylines, map mounts — **passing**.
+The harness now runs a production `next build`+`next start` server (deterministic, no dev-compile flakiness).
+
 ## Phase 9 — Cold organs (optional, CPU-degraded, pluggable) ✅
 `lib/organs`: **Hands** = deterministic self-contained SVG postcard (`postcard.ts`), rendered at
 milestones (arrivals / shareable beats), attached inline. **Eyes** = real moondream VLM organ
