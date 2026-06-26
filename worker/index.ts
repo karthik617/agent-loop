@@ -18,7 +18,7 @@ import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
 import { sql } from "../lib/db";
 import { getOrInitWorldState, commitTick, attachVoice, attachEyes, topVote, setPoll, enrichPoll } from "../lib/brain/store";
-import { runTick, type Senses } from "../lib/brain/tick";
+import { runTick, DEFAULT_TICK_CONFIG, type Senses } from "../lib/brain/tick";
 import { nearestCandidates } from "../lib/journey/destinations";
 import { pitchCandidates } from "../lib/organs/suggest";
 import { getWeather } from "../lib/perceive/weather";
@@ -109,7 +109,10 @@ async function main() {
 
     // ---- hot path: pure compute, timed against the liveness budget ----
     const t0 = performance.now();
-    const result = runTick(state, inWorldDate, senses, beatChoice.event, leg, votedTarget);
+    const result = runTick(state, inWorldDate, senses, beatChoice.event, leg, votedTarget, {
+      ...DEFAULT_TICK_CONFIG,
+      minutesPerTick: WORLD_MIN_PER_TICK, // keep pace in sync with the in-world clock
+    });
     const hotMs = Math.round(performance.now() - t0);
 
     // ---- cold tier: a postcard at milestones; dreams stubbed on CPU ----
@@ -154,7 +157,7 @@ async function main() {
       // open immediately with grounded notes (votable at once), then LLM-enrich the pitches
       await setPoll({
         forCity,
-        candidates: cands.map((c) => ({ city: c, pitch: cityByName(c)?.note ?? "" })),
+        candidates: cands.map((c) => ({ city: c, pitch: cityByName(c)?.note ?? "", source: "note" })),
         openedTick: result.next.tickCount,
       });
       const pj = pitchCandidates(cands)
@@ -190,10 +193,12 @@ async function main() {
     }
     n += 1;
     const beatTag = beatChoice.event ? ` BEAT:${beatChoice.event.beat}(${beatChoice.event.score})` : "";
+    const gen = result.decide.route.includes("voice") ? " gen=voice→llm?" : " gen=template";
     console.log(
-      `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.decide.intent} ` +
+      `[worker] tick ${event.seq} (#${result.next.tickCount}) ${result.perceive.clock} ${result.decide.intent} ` +
         `${state.fromCity}→${state.toCity}[${leg.source}] @ ${result.perceive.city} ` +
-        `e=${result.act.energy} mood=${result.decide.mood}${beatTag} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
+        `${result.act.speedKmh}km/h ${result.act.traffic} eta=${result.act.etaMin ?? "-"}m ` +
+        `e=${result.act.energy} mood=${result.decide.mood}${beatTag}${gen} hot=${hotMs}ms :: ${result.act.storyTemplate}`,
     );
 
     // ---- memory: distil a place fact on arrival (async, embedded for recall) ----

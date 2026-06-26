@@ -125,6 +125,16 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
+## Phase 13 — Sense of time, traffic-aware pace, content provenance ✅
+Pace is now **clock + traffic driven**, not a flat 18 km/tick: `getLeg` captures OSRM free-flow
+`durationSec` (migration 0009, straight-line estimate at 45 km/h), `lib/journey/traffic.ts` gives a
+keyless **rush-hour factor** (heavy at 8–10 & 17–20, clear at night), and `runTick` computes
+`km = in-world minutes × road speed ÷ traffic`. Surfaces `speedKmh`, `traffic`, `etaMin` (in `act`)
+and an in-world **clock** label (in `perceive`). **Content provenance**: every generated line is tagged
+(`Voice.source="llm"`, poll pitch `source` llm/note, worker `gen=` logs); the dashboard shows the
+clock + speed/traffic/ETA and 🧠-model / ⚙-template / 📝-note badges.
+**E2E:** rush-hour speed < midday speed (deterministic), clock + ETA present, pitches carry a source — **passing**.
+
 ## Phase 12 — Real eyes: real photos of where he is ✅
 `lib/perceive/photo.ts` fetches a real photo of the current city from Wikipedia (keyless, browser-UA),
 caches it in `place_photo` (migration 0008); `getPlacePhoto` is cache→Wikipedia→null, `PHOTO_OFFLINE=1`

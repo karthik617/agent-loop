@@ -1,0 +1,1 @@
+ALTER TABLE "leg_geometry" ADD COLUMN "duration_sec" real DEFAULT 0 NOT NULL;

@@ -29,6 +29,11 @@ npm run worker              # Elango's brain — the always-on tick loop
 npm run dev                 # the dashboard → http://localhost:3000
 ```
 
+His **pace is clock + traffic aware**: speed comes from the real OSM road time, scaled by a keyless
+rush-hour traffic model and the in-world clock (so he crawls in the morning/evening peaks and rolls at
+night). The dashboard shows his in-world time, speed, traffic, and ETA. Every generated line is tagged
+by **provenance** — 🧠 model / ⚙ template / 📝 note (and `gen=` in the worker logs).
+
 Useful worker env: `TICK_MS` (interval), `WORLD_MIN_PER_TICK` (in-world time per tick),
 `MAX_TICKS` (stop after N — for demos/tests), `ROUTING_OFFLINE=1` (straight-line legs, no OSRM),
 `OSRM_HOST` (override the router). The path is dynamic — Elango fetches real OSM road geometry

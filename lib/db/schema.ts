@@ -137,6 +137,7 @@ export const legGeometry = pgTable("leg_geometry", {
   toCity: text("to_city").notNull(),
   polyline: jsonb("polyline").$type<[number, number][]>().notNull(), // [lon,lat] pairs
   km: real("km").notNull(),
+  durationSec: real("duration_sec").notNull().default(0), // free-flow drive time (Phase 13)
   source: text("source").notNull(), // "osrm" | "straight"
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -165,6 +166,7 @@ export interface Perceive {
   weather: string | null; // real Open-Meteo label (Phase 2)
   tempC: number | null; // real temperature (Phase 2)
   moon: string; // computed moon phase (Phase 2)
+  clock?: string; // in-world time label, e.g. "Day 2 · 14:20" (Phase 13)
   memory: string[]; // recalled facts — populated in Phase 5
   chat?: ChatStimulus; // present on kind="chat" events (Phase 4)
 }
@@ -188,13 +190,21 @@ export interface Act {
   energy: number;
   wallet: number;
   storyTemplate: string; // the instant, no-LLM line
+  // travel telemetry (Phase 13)
+  speedKmh?: number; // effective speed this tick (road speed ÷ traffic)
+  traffic?: string; // "clear" | "light" | "moderate" | "heavy"
+  etaMin?: number | null; // in-world minutes to the next city, or null if resting
 }
+
+/** Provenance of generated content: the model, or a non-LLM fallback (Phase 13). */
+export type GenSource = "llm" | "template" | "note" | "fallback";
 
 /** Warm-tier organ result (Phase 3): the LLM-narrated line, attached late. */
 export interface Voice {
   text: string;
   model: string;
   ms: number; // generation latency
+  source?: GenSource; // "llm" when the model produced it (Phase 13)
 }
 
 /** Cold-tier organ results (Phase 9). Each is optional + budget/availability gated. */
@@ -245,7 +255,7 @@ export interface BeatRef {
 /** A "where should Elango go next?" poll the audience votes on (Phase 11). */
 export interface Poll {
   forCity: string; // the decision is made when he arrives here
-  candidates: { city: string; pitch: string }[]; // LLM-pitched nearby options
+  candidates: { city: string; pitch: string; source?: GenSource }[]; // LLM-pitched nearby options
   openedTick: number;
 }
 

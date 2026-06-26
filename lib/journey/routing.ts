@@ -17,17 +17,20 @@ export interface Leg {
   toCity: string;
   polyline: LatLon[];
   km: number;
+  durationSec: number; // free-flow drive time (traffic is applied at tick time)
   source: string;
 }
 
 const OSRM = process.env.OSRM_HOST ?? "https://router.project-osrm.org";
+const STRAIGHT_KMH = 45; // assumed speed when we only have a straight-line fallback
 
 function straightLeg(fromCity: string, toCity: string, a: LatLon, b: LatLon): Leg {
   const polyline = [a, b];
-  return { fromCity, toCity, polyline, km: polylineKm(polyline), source: "straight" };
+  const km = polylineKm(polyline);
+  return { fromCity, toCity, polyline, km, durationSec: (km / STRAIGHT_KMH) * 3600, source: "straight" };
 }
 
-async function fetchOsrm(a: LatLon, b: LatLon): Promise<LatLon[] | null> {
+async function fetchOsrm(a: LatLon, b: LatLon): Promise<{ coords: LatLon[]; durationSec: number } | null> {
   if (process.env.ROUTING_OFFLINE === "1") return null;
   const url = `${OSRM}/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
   try {
@@ -35,11 +38,12 @@ async function fetchOsrm(a: LatLon, b: LatLon): Promise<LatLon[] | null> {
     if (!res.ok) return null;
     const j = (await res.json()) as {
       code?: string;
-      routes?: { geometry: { coordinates: [number, number][] } }[];
+      routes?: { geometry: { coordinates: [number, number][] }; duration?: number }[];
     };
-    const coords = j.routes?.[0]?.geometry?.coordinates;
+    const route = j.routes?.[0];
+    const coords = route?.geometry?.coordinates;
     if (j.code !== "Ok" || !coords?.length) return null;
-    return coords.map(([lon, lat]) => ({ lat, lon }));
+    return { coords: coords.map(([lon, lat]) => ({ lat, lon })), durationSec: route?.duration ?? 0 };
   } catch {
     return null;
   }
@@ -55,18 +59,27 @@ export async function getLeg(fromCity: string, toCity: string): Promise<Leg> {
   const cached = await db.select().from(legGeometry).where(eq(legGeometry.id, id)).limit(1);
   if (cached.length) {
     const row = cached[0];
+    const km = row.km;
     return {
       fromCity,
       toCity,
       polyline: row.polyline.map(([lon, lat]) => ({ lat, lon })),
-      km: row.km,
+      km,
+      durationSec: row.durationSec || (km / STRAIGHT_KMH) * 3600,
       source: row.source,
     };
   }
 
-  const coords = await fetchOsrm(a, b);
-  const leg = coords
-    ? { fromCity, toCity, polyline: coords, km: polylineKm(coords), source: "osrm" }
+  const fetched = await fetchOsrm(a, b);
+  const leg: Leg = fetched
+    ? {
+        fromCity,
+        toCity,
+        polyline: fetched.coords,
+        km: polylineKm(fetched.coords),
+        durationSec: fetched.durationSec,
+        source: "osrm",
+      }
     : straightLeg(fromCity, toCity, a, b);
 
   // cache it (ignore conflicts from a concurrent fetch)
@@ -78,6 +91,7 @@ export async function getLeg(fromCity: string, toCity: string): Promise<Leg> {
       toCity,
       polyline: leg.polyline.map((p) => [p.lon, p.lat] as [number, number]),
       km: leg.km,
+      durationSec: leg.durationSec,
       source: leg.source,
     })
     .onConflictDoNothing();

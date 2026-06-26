@@ -474,4 +474,41 @@ EVN="$(psql "SELECT count(*) FROM tick_event;")"
 [ "$EYESN" = "0" ] || fail "eyes fired though disabled (eyes=$EYESN)"
 pass "Phase 12 real eyes OK — $EVN ticks, photos graceful offline, eyes off ($EYESN)"
 
+# ========================================================================
+# PHASE 13 — sense of time + traffic-aware pace + content provenance
+# ========================================================================
+firstSpeed() {  # speed (km/h) of the first moving event in /api/state
+  curl -s "${BASE}/api/state" | node -e '
+    const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+    const e = (r.events||[]).find((e) => (e.act.movedKm ?? 0) > 0);
+    if (!e) { console.error("no moving event"); process.exit(1); }
+    if (typeof e.act.speedKmh !== "number") { console.error("no speedKmh"); process.exit(1); }
+    if (!e.act.traffic) { console.error("no traffic label"); process.exit(1); }
+    if (!/Day \d+ · \d\d:\d\d/.test(e.perceive.clock||"")) { console.error("no clock"); process.exit(1); }
+    if (!(e.act.etaMin > 0)) { console.error("no ETA"); process.exit(1); }
+    process.stdout.write(String(e.act.speedKmh));
+  '
+}
+
+say "Phase 13 — rush hour vs midday pace (traffic slows him)"
+docker compose exec -T db psql -U elango -d elango -c "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=30 \
+  npm run -s worker >/dev/null 2>&1 || fail "rush worker crashed"
+RUSH="$(firstSpeed)" || fail "rush telemetry missing"
+docker compose exec -T db psql -U elango -d elango -c "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_START_HOUR=11 WORLD_MIN_PER_TICK=30 \
+  npm run -s worker >/dev/null 2>&1 || fail "midday worker crashed"
+MID="$(firstSpeed)" || fail "midday telemetry missing"
+[ "$RUSH" -lt "$MID" ] || fail "traffic did not slow him (rush=$RUSH midday=$MID km/h)"
+pass "pace OK — rush ${RUSH}km/h < midday ${MID}km/h; clock + ETA present"
+
+say "Phase 13 — content provenance (LLM vs fallback)"
+curl -s "${BASE}/api/poll" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  if (!r.poll || !r.poll.candidates.length) { console.error("no poll"); process.exit(1); }
+  if (!r.poll.candidates.every((c) => c.source)) { console.error("candidate missing source tag"); process.exit(1); }
+  console.log(`  poll pitches tagged: ${r.poll.candidates.map((c)=>c.source).join(", ")}`);
+' || fail "provenance tags missing"
+pass "Phase 13 provenance OK — content tagged llm/note/template"
+
 say "ALL E2E CHECKS PASSED"

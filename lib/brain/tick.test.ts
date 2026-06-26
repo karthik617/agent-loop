@@ -83,6 +83,16 @@ describe("runTick", () => {
     expect(r.next.progress).toBe(0);
   });
 
+  it("paces by traffic + clock, and reports speed/ETA/time (Phase 13)", () => {
+    const rush = runTick(seed(), new Date(2026, 0, 1, 18, 30)); // evening peak
+    const midday = runTick(seed(), new Date(2026, 0, 1, 13, 0)); // lighter traffic
+    expect(rush.act.speedKmh!).toBeLessThan(midday.act.speedKmh!); // jams slow him
+    expect(rush.act.movedKm).toBeLessThan(midday.act.movedKm);
+    expect(rush.act.traffic).toBe("heavy");
+    expect(rush.act.etaMin).toBeGreaterThan(0);
+    expect(rush.perceive.clock).toMatch(/Day \d+ · \d\d:\d\d/);
+  });
+
   it("follows the audience vote for the next destination (Phase 11)", () => {
     // arriving at TO, the voted target steers where he heads next
     const r = runTick(seed({ progress: 0.99 }), daytime, undefined, null, undefined, "Madurai");
