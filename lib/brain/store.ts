@@ -1,4 +1,4 @@
-import { eq, desc, gt, isNotNull } from "drizzle-orm";
+import { eq, desc, gt, isNotNull, sql as dsql } from "drizzle-orm";
 import { db, sql } from "../db";
 import {
   worldState,
@@ -50,17 +50,32 @@ export async function commitTick(
     })
     .returning();
 
+  // Decrement consumed pending support (not overwrite) so a gift arriving mid-tick
+  // isn't clobbered — the increment from /api/support survives to the next tick.
   await db
     .update(worldState)
     .set({
       ...result.next,
       ...(pacing?.lastBeatTick !== undefined ? { lastBeatTick: pacing.lastBeatTick } : {}),
       ...(pacing?.beatHistory !== undefined ? { beatHistory: pacing.beatHistory } : {}),
+      pendingEnergy: dsql`${worldState.pendingEnergy} - ${result.consumed.energy}`,
+      pendingRideKm: dsql`${worldState.pendingRideKm} - ${result.consumed.rideKm}`,
       updatedAt: new Date(),
     })
     .where(eq(worldState.id, SINGLETON));
 
   return event;
+}
+
+/** Atomically queue a viewer gift; the worker folds it in on the next tick. */
+export async function addPending(energy: number, rideKm: number): Promise<void> {
+  await db
+    .update(worldState)
+    .set({
+      pendingEnergy: dsql`${worldState.pendingEnergy} + ${energy}`,
+      pendingRideKm: dsql`${worldState.pendingRideKm} + ${rideKm}`,
+    })
+    .where(eq(worldState.id, SINGLETON));
 }
 
 /**

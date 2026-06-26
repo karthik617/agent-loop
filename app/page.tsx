@@ -13,6 +13,8 @@ type State = {
   lat: number;
   lon: number;
   quest: { text: string; targetCity: string; deadlineTick: number } | null;
+  needsHelp: boolean;
+  peril: string | null;
 };
 
 type Event = {
@@ -99,6 +101,15 @@ export default function Home() {
     }
   }
 
+  async function support(kind: "coffee" | "bus" | "vote") {
+    localStorage.setItem("elango_handle", handle);
+    await fetch("/api/support", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind, handle }),
+    }).catch(() => {});
+  }
+
   useEffect(() => {
     const es = new EventSource("/api/stream");
     es.addEventListener("open", () => setConnected(true));
@@ -139,6 +150,21 @@ export default function Home() {
           {connected ? "connected" : "offline"}
         </span>
       </header>
+
+      {state?.needsHelp && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-red-600 bg-red-950/40 px-4 py-3 text-sm">
+          <span className="font-semibold text-red-300">⚠ Elango needs help!</span>
+          <span className="text-red-200/80">{state.peril}</span>
+          <div className="ml-auto flex gap-2">
+            <button onClick={() => support("coffee")} className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white">
+              ☕ Coffee
+            </button>
+            <button onClick={() => support("bus")} className="rounded bg-sky-600 px-3 py-1 text-xs font-medium text-white">
+              🚌 Bus
+            </button>
+          </div>
+        </div>
+      )}
 
       {state?.quest && (
         <div className="mb-4 rounded-lg border border-violet-800/60 bg-violet-950/30 px-4 py-2 text-sm text-violet-200">
@@ -234,6 +260,19 @@ export default function Home() {
           {sending ? "…" : "Send"}
         </button>
       </form>
+
+      <div className="mt-2 flex items-center gap-2 text-xs text-neutral-400">
+        <span>Support Elango:</span>
+        <button onClick={() => support("coffee")} className="rounded border border-neutral-700 px-2 py-1 hover:border-amber-600">
+          ☕ Coffee
+        </button>
+        <button onClick={() => support("bus")} className="rounded border border-neutral-700 px-2 py-1 hover:border-sky-600">
+          🚌 Bus
+        </button>
+        <button onClick={() => support("vote")} className="rounded border border-neutral-700 px-2 py-1 hover:border-emerald-600">
+          👏 Cheer
+        </button>
+      </div>
 
       {/* feed */}
       <section className="mt-6">

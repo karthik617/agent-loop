@@ -292,4 +292,56 @@ curl -s "${BASE}/api/state" | node -e '
 ' || fail "Phase 7 quest check failed"
 pass "Phase 7 emergent events OK"
 
+# ========================================================================
+# PHASE 8 — support loop, stakes, budget guard
+# ========================================================================
+say "Phase 8 — peril triggers a rescue, a gift saves him"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+seed_tick() { MAX_TICKS=1 TICK_MS=10 WORLD_START_HOUR=10 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
+seed_tick                                                  # seed world_state
+psql "UPDATE world_state SET energy = 10;" >/dev/null      # drive him into peril
+seed_tick                                                  # one tick recomputes peril
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (!r.state?.needsHelp)            { console.error("needsHelp not set at low energy"); process.exit(1); }
+  if (!r.state?.peril)               { console.error("no peril text"); process.exit(1); }
+  if (r.state.mood !== "desperate")  { console.error("mood not desperate:", r.state.mood); process.exit(1); }
+' || fail "Phase 8 peril check failed"
+pass "peril raised — rescue banner conditions met"
+
+RESP="$(curl -s -c /tmp/elango-e2e-hero.txt -X POST "${BASE}/api/support" \
+  -H 'content-type: application/json' -d '{"kind":"coffee","handle":"hero"}')"
+node -e '
+  const r = JSON.parse(process.argv[1]);
+  if (!r.ok)               { console.error("support not accepted:", r); process.exit(1); }
+  if (r.bond !== "patron") { console.error("a funder should become patron, got", r.bond); process.exit(1); }
+' "$RESP" || fail "support POST failed: $RESP"
+seed_tick                                                  # worker folds the coffee in
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  if (r.state.needsHelp)        { console.error("still in peril after coffee"); process.exit(1); }
+  if (!(r.state.energy > 15))   { console.error("energy not restored:", r.state.energy); process.exit(1); }
+' || fail "Phase 8 rescue check failed"
+COFFEES="$(psql "SELECT (deeds->>'coffees')::int FROM person WHERE handle='hero';")"
+[ "$COFFEES" = "1" ] || fail "coffee deed not recorded (got '$COFFEES')"
+pass "rescue complete — coffee folded, peril cleared, patron credited"
+
+say "Phase 8 — budget guard caps expensive voice"
+docker compose exec -T db psql -U elango -d elango -c \
+  "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
+MAX_TICKS=10 TICK_MS=15 WORLD_START_HOUR=10 WORLD_MIN_PER_TICK=40 BUDGET_HOURLY=1 MOCK_SIGNAL=mood \
+  npm run -s worker >/tmp/elango-e2e-budget.log 2>&1 || { cat /tmp/elango-e2e-budget.log; fail "budget worker crashed"; }
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  const evs = r.events || [];
+  const voiced = evs.filter((e) => e.voice).length;
+  const beats = evs.filter((e) => e.world).length;
+  if (voiced > 1)   { console.error("budget guard failed — voiced", voiced, "(cap 1)"); process.exit(1); }
+  if (beats < 1)    { console.error("expected beats to still fire"); process.exit(1); }
+  if (!evs.every((e) => e.act.storyTemplate?.length > 0)) { console.error("lines missing under budget"); process.exit(1); }
+  console.log(`  ${beats} beats fired, only ${voiced} earned voice (hourly cap 1)`);
+' || fail "Phase 8 budget check failed"
+pass "Phase 8 budget guard OK"
+
 say "ALL E2E CHECKS PASSED"

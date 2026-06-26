@@ -110,12 +110,20 @@ shows the active quest + per-beat badges.
 **E2E:** constant signal fires only ~4/16 ticks (paced), mood overrides, festival→quest to Madurai,
 hot stays 0ms — **passing**.
 
-## Phase 8 — Support loop, stakes, budget guard & degradation
-Viewer actions (vote, fund coffee/bus) affect wallet/energy/route; STAKES beats needing the audience
-(low energy/storm → rescue banner → help). Budget guard (`emotion×shareability>threshold` AND hourly
-budget) gates expensive organs. Formalize degradation matrix.
-**E2E:** low energy → rescue → viewer funds → journey continues; budget guard blocks cold work when over
-budget; kill Ollama → "tired and quiet," still responsive. Prior green.
+## Phase 8 — Support loop, stakes, budget guard & degradation ✅
+`POST /api/support` (coffee/bus/cheer) → atomic pending deltas (`addPending`) + `recordDeed` (one
+funded gift → patron). Worker folds pending support each tick: coffee/cheer restore energy, a bus adds
+free km; `commitTick` **decrements** consumed pending atomically so a mid-tick gift isn't clobbered
+(migration 0005). STAKES: `runTick` raises `needsHelp`+`peril` at low energy (or a stakes beat) → mood
+"desperate", help route → dashboard rescue banner with Coffee/Bus buttons. Budget guard
+(`lib/brain/budget.ts`): voice fires only when `spend ≥ minEmotion` AND the rolling hourly cap has room
+(`BUDGET_HOURLY`/`BUDGET_MIN_EMOTION`).
+
+**Degradation matrix** (degradation = personality): Ollama down/timeout → template line stands (loop
+keeps ticking, 0 voice — verified Phase 3); over budget → no voice, template stands; low energy + no
+help → "desperate"/terse but still responsive; a bus ride advances even while resting.
+**E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
+1 of N beats earns voice — **passing**.
 
 ## Phase 9 — Cold organs (optional, CPU-degraded, pluggable)
 Eyes: optional VLM (`moondream`) gated by budget + availability, default off on CPU. Hands: deterministic

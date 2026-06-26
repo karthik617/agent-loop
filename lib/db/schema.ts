@@ -17,6 +17,7 @@ import {
   integer,
   doublePrecision,
   real,
+  boolean,
   vector,
   index,
 } from "drizzle-orm/pg-core";
@@ -59,6 +60,11 @@ export const worldState = pgTable("world_state", {
   lastBeatTick: integer("last_beat_tick").notNull().default(0),
   beatHistory: jsonb("beat_history").$type<BeatRef[]>().notNull().default([]),
   quest: jsonb("quest").$type<Quest>(),
+  // support loop (Phase 8): viewer gifts apply as pending deltas, folded next tick
+  pendingEnergy: real("pending_energy").notNull().default(0), // coffee/votes
+  pendingRideKm: real("pending_ride_km").notNull().default(0), // a funded bus ride
+  needsHelp: boolean("needs_help").notNull().default(false),
+  peril: text("peril"), // why he needs help, when he does
   startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

@@ -61,6 +61,31 @@ export async function recordChat(
   return { person: updated, returning };
 }
 
+/** Record a deed (coffee/bus/vote) from a viewer; upserts the profile + bond. */
+export async function recordDeed(
+  sessionId: string,
+  handle: string,
+  kind: keyof Deeds,
+): Promise<PersonRow> {
+  const existing = await getPerson(sessionId);
+  const now = new Date();
+  if (!existing) {
+    const deeds: Deeds = { ...ZERO_DEEDS, [kind]: 1 };
+    const [created] = await db
+      .insert(person)
+      .values({ sessionId, handle, deeds, bond: computeBond(deeds) })
+      .returning();
+    return created;
+  }
+  const deeds: Deeds = { ...existing.deeds, [kind]: existing.deeds[kind] + 1 };
+  const [updated] = await db
+    .update(person)
+    .set({ handle, deeds, bond: computeBond(deeds), lastSeen: now, updatedAt: now })
+    .where(eq(person.sessionId, sessionId))
+    .returning();
+  return updated;
+}
+
 /** Decay bonds for viewers who've gone quiet. Returns how many faded. */
 export async function decayBonds(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - DECAY_THRESHOLD_MS);
