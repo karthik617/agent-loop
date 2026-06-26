@@ -3,6 +3,7 @@ import { cityByName, type Waypoint } from "../journey/route";
 import { positionAlong, polylineKm, type LatLon } from "../journey/geo";
 import { chooseNextDestination } from "../journey/destinations";
 import type { Leg } from "../journey/routing";
+import { trafficAt } from "../journey/traffic";
 import { partOfDay, walkingLine, arrivingLine, restingLine } from "./templates";
 import { weatherAside, type WeatherObs } from "../perceive/weather";
 import type { MoonInfo } from "../perceive/sky";
@@ -18,7 +19,15 @@ function defaultLeg(state: WorldStateRow): Leg {
     { lat: a.lat, lon: a.lon },
     { lat: b.lat, lon: b.lon },
   ];
-  return { fromCity: state.fromCity, toCity: state.toCity, polyline, km: polylineKm(polyline), source: "straight" };
+  const km = polylineKm(polyline);
+  return {
+    fromCity: state.fromCity,
+    toCity: state.toCity,
+    polyline,
+    km,
+    durationSec: (km / 45) * 3600, // ~45 km/h assumed when no real road time
+    source: "straight",
+  };
 }
 
 /** Real-world senses gathered (async, cached) by the worker before the tick. */
@@ -30,7 +39,8 @@ export interface Senses {
 const NO_SENSES: Senses = { weather: null, moon: { phase: "unknown", illumination: 0 } };
 
 export interface TickConfig {
-  walkKmPerTick: number; // compressed time: how far he covers per tick
+  walkKmPerTick: number; // fallback pace when a leg has no road duration
+  minutesPerTick: number; // in-world minutes advanced each tick (drives realistic speed)
   energyDecayPerKm: number;
   nightRecovery: number; // energy regained per resting tick
   energyFloor: number;
@@ -38,6 +48,7 @@ export interface TickConfig {
 
 export const DEFAULT_TICK_CONFIG: TickConfig = {
   walkKmPerTick: 18,
+  minutesPerTick: 20,
   energyDecayPerKm: 0.06,
   nightRecovery: 22,
   energyFloor: 5,
@@ -104,8 +115,17 @@ export function runTick(
   const rideKm = state.pendingRideKm ?? 0;
   energy = Math.min(100, energy + pendingEnergy);
 
+  // realistic pace: distance = in-world minutes × road speed ÷ traffic (Phase 13)
+  const traffic = trafficAt(now.getHours());
+  const freeFlowKmPerMin =
+    activeLeg.durationSec > 0
+      ? activeLeg.km / (activeLeg.durationSec / 60)
+      : cfg.walkKmPerTick / cfg.minutesPerTick; // fallback when no road duration
+  const effKmPerMin = freeFlowKmPerMin / traffic.factor;
+  const speedKmh = Math.round(effKmPerMin * 60);
+
   // advance along the current leg's road polyline (one leg per tick; arrival pauses)
-  const walkKm = resting ? 0 : cfg.walkKmPerTick;
+  const walkKm = resting ? 0 : effKmPerMin * cfg.minutesPerTick;
   const advance = walkKm + rideKm; // a bus ride covers ground even at rest
   let progress = state.progress + advance / legKmVal;
   let arrived = false;
@@ -121,6 +141,11 @@ export function runTick(
   // only the walked portion costs energy — the bus ride is free
   if (resting) energy = Math.min(100, energy + cfg.nightRecovery);
   else energy = Math.max(cfg.energyFloor, energy - walkKm * cfg.energyDecayPerKm);
+
+  // ETA to the next city (in-world minutes) and his in-world clock label
+  const remainingKm = (1 - progress) * legKmVal;
+  const etaMin = resting ? null : arrived ? 0 : effKmPerMin > 0 ? Math.round(remainingKm / effKmPerMin) : null;
+  const clock = worldClockLabel(now);
 
   const pos = positionAlong(activeLeg.polyline, progress);
   const here = cityByName(activeLeg.fromCity) ?? UNKNOWN; // where he set out from
@@ -198,6 +223,7 @@ export function runTick(
     weather: senses.weather ? senses.weather.text : null,
     tempC: senses.weather ? round(senses.weather.tempC) : null,
     moon: senses.moon.phase,
+    clock, // in-world time label (Phase 13)
     memory: [], // recall lands in Phase 5
   };
 
@@ -224,6 +250,9 @@ export function runTick(
     energy: round(energy),
     wallet,
     storyTemplate,
+    speedKmh,
+    traffic: traffic.label,
+    etaMin,
   };
 
   // ---- on arrival, pick the next destination (steered by quest, else proximity+novelty) ----
@@ -273,4 +302,14 @@ export function runTick(
 
 function round(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+const WORLD_EPOCH = new Date(2026, 0, 1, 0, 0, 0, 0).getTime(); // worldClock's base
+
+/** "Day 2 · 14:20" from an in-world Date. */
+function worldClockLabel(now: Date): string {
+  const day = Math.floor((now.getTime() - WORLD_EPOCH) / 86400000) + 1;
+  const hh = String(now.getHours()).padStart(2, "0");
+  const mm = String(now.getMinutes()).padStart(2, "0");
+  return `Day ${day} · ${hh}:${mm}`;
 }

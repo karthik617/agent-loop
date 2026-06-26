@@ -80,7 +80,7 @@ async function generate(prompt: string): Promise<Voice | null> {
     }
     text = clean(text);
     if (!text) return null;
-    return { text, model, ms: Date.now() - started };
+    return { text, model, ms: Date.now() - started, source: "llm" };
   } catch {
     return null; // timeout / Ollama down / abort → degrade to the template line
   }
