@@ -10,24 +10,26 @@ type RouteData = {
   legs: { from: string; to: string; source: string; points: [number, number][] }[];
 };
 
-// Basemap. Stadia "Alidade Smooth Dark" is the best-looking dark basemap and
-// renders keyless on localhost. For a non-localhost deploy, add a free Stadia
-// API key / domain allowlist (https://stadiamaps.com), or swap to the keyless
-// CARTO line below — it needs no account but looks flatter.
-const TILE_URL = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png";
+// Basemap follows the day/night theme: Stadia "Alidade Smooth" (light) by day,
+// "Alidade Smooth Dark" at night — both keyless on localhost and tuned for
+// marker/route overlays. For a non-localhost deploy add a free Stadia key /
+// domain allowlist (https://stadiamaps.com), or swap to keyless CARTO.
+const TILE_DARK = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png";
+const TILE_LIGHT = "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png";
 const TILE_ATTR =
   '&copy; <a href="https://stadiamaps.com/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
-// Keyless production fallback:
-// const TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 
-/** Interactive dark-themed map of Elango's road journey + a glowing live position.
- *  `accent` is the live time/weather colour; the route + marker share it. */
+/** Interactive map of Elango's road journey + a glowing live position.
+ *  `accent` is the live time/weather colour (route + marker); `dark` flips the
+ *  basemap + tones to match the day/night theme. */
 export default function ElangoMap({
   pos,
   accent = "#57f1db",
+  dark = true,
 }: {
   pos: { lat: number; lon: number; city: string } | null;
   accent?: string;
+  dark?: boolean;
 }) {
   const [route, setRoute] = useState<RouteData>({ cities: [], legs: [] });
 
@@ -64,9 +66,9 @@ export default function ElangoMap({
       zoom={7}
       scrollWheelZoom
       zoomControl={false}
-      style={{ height: "100%", width: "100%", background: "#0b1326" }}
+      style={{ height: "100%", width: "100%", background: dark ? "#0b1326" : "#e7edf7" }}
     >
-      <TileLayer attribution={TILE_ATTR} url={TILE_URL} />
+      <TileLayer key={dark ? "dark" : "light"} attribution={TILE_ATTR} url={dark ? TILE_DARK : TILE_LIGHT} />
 
       {route.legs.map((leg, i) => {
         const travelled = leg.source === "osrm";
@@ -97,18 +99,21 @@ export default function ElangoMap({
         );
       })}
 
-      {route.cities.map((c) => (
+      {route.cities.map((c) => {
+        const dot = dark ? "#bacad9" : "#64748b";
+        return (
         <CircleMarker
           key={c.name}
           center={[c.lat, c.lon]}
           radius={3.5}
-          pathOptions={{ color: "#bacad9", fillColor: "#bacad9", fillOpacity: 0.9, weight: 1 }}
+          pathOptions={{ color: dot, fillColor: dot, fillOpacity: 0.9, weight: 1 }}
         >
           <Tooltip className="elango-tip" direction="top">
             {c.name}
           </Tooltip>
         </CircleMarker>
-      ))}
+        );
+      })}
 
       {pos && (
         <Marker position={[pos.lat, pos.lon]} icon={botIcon} zIndexOffset={1000}>

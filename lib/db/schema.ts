@@ -24,23 +24,32 @@ import {
 
 export const EMBED_DIM = 768; // nomic-embed-text
 
-export const tickEvent = pgTable("tick_event", {
-  seq: bigserial("seq", { mode: "number" }).primaryKey(),
-  ts: timestamp("ts", { withTimezone: true }).defaultNow().notNull(),
-  kind: text("kind").notNull(), // tick | chat | support | world
-  hotMs: integer("hot_ms").notNull().default(0), // hot-path compute time (liveness budget)
-  perceive: jsonb("perceive").$type<Perceive>().notNull(),
-  decide: jsonb("decide").$type<Decide>().notNull(),
-  act: jsonb("act").$type<Act>().notNull(),
-  // organs append asynchronously (Phase 3+); amendedAt advances on each append
-  // so the SSE can push late organ results back to already-emitted events.
-  voice: jsonb("voice").$type<Voice>(),
-  eyes: jsonb("eyes").$type<Eyes>(), // cold: VLM observation (Phase 9, off on CPU by default)
-  hands: jsonb("hands").$type<Hands>(), // cold: a postcard at milestones (Phase 9)
-  dreams: jsonb("dreams").$type<Dreams>(), // cold++: video reel (skipped on CPU)
-  world: jsonb("world").$type<WorldEvent>(), // the emergent beat that fired this tick (Phase 7)
-  amendedAt: timestamp("amended_at", { withTimezone: true }),
-});
+export const tickEvent = pgTable(
+  "tick_event",
+  {
+    seq: bigserial("seq", { mode: "number" }).primaryKey(),
+    ts: timestamp("ts", { withTimezone: true }).defaultNow().notNull(),
+    kind: text("kind").notNull(), // tick | chat | support | world | encounter (Phase 15)
+    // which bot this event belongs to (Phase 15). Defaults to 'elango' so every
+    // pre-cast row stays valid and the legacy single-bot feed is unchanged.
+    botId: text("bot_id").notNull().default("elango"),
+    hotMs: integer("hot_ms").notNull().default(0), // hot-path compute time (liveness budget)
+    perceive: jsonb("perceive").$type<Perceive>().notNull(),
+    decide: jsonb("decide").$type<Decide>().notNull(),
+    act: jsonb("act").$type<Act>().notNull(),
+    // organs append asynchronously (Phase 3+); amendedAt advances on each append
+    // so the SSE can push late organ results back to already-emitted events.
+    voice: jsonb("voice").$type<Voice>(),
+    eyes: jsonb("eyes").$type<Eyes>(), // cold: VLM observation (Phase 9, off on CPU by default)
+    hands: jsonb("hands").$type<Hands>(), // cold: a postcard at milestones (Phase 9)
+    dreams: jsonb("dreams").$type<Dreams>(), // cold++: video reel (skipped on CPU)
+    world: jsonb("world").$type<WorldEvent>(), // the emergent beat that fired this tick (Phase 7)
+    // the bot slugs taking part in a meeting (Phase 15), set on kind="encounter".
+    participants: jsonb("participants").$type<string[]>(),
+    amendedAt: timestamp("amended_at", { withTimezone: true }),
+  },
+  (t) => [index("tick_event_bot_seq_idx").on(t.botId, t.seq)],
+);
 
 export const worldState = pgTable("world_state", {
   id: integer("id").primaryKey(), // always 1 (singleton)

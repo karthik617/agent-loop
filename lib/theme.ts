@@ -1,46 +1,73 @@
 /**
- * The dashboard's skin follows Elango's world: a full palette for the time of
- * day (IST), shifted by the weather. Pure so it's testable and shared. Returns
- * CSS values; the page applies them as custom properties with a slow transition
- * so the whole UI — background, accent, glass panels, map marker — visibly turns
- * from a warm dawn through bright noon to an indigo night, going cool and violet
- * when it rains or storms.
+ * The dashboard's skin follows Elango's world and the clock. Daytime (dawn →
+ * afternoon) is a LIGHT theme with warm/fresh tones and a light map; evening and
+ * night flip to a calm DARK theme with a dark map. Weather tints the accent and
+ * sky on top. Pure + testable; the page applies the tokens as CSS custom
+ * properties with a slow transition so the whole UI turns with the day.
  */
 export interface Theme {
+  mode: "light" | "dark";
   background: string; // full-page CSS gradient
-  accent: string; // highlight colour (clock, dots) — same as `primary`, kept for back-compat
-  primary: string; // accent driving buttons, links, route, marker
-  onPrimary: string; // readable text/icon colour on top of `primary`
-  glassBg: string; // translucent fill for glass panels (rgba)
-  glassBorder: string; // glass panel hairline (rgba)
-  mood: string; // e.g. "evening · light rain"
-}
-
-// base gradients by part of day — kept dark enough that translucent cards stay readable
-const BASE: Record<string, [string, string, string]> = {
-  dawn: ["#241a33", "#3d2740", "#5a3a3a"],
-  morning: ["#0b2138", "#123a57", "#0e2c45"],
-  afternoon: ["#0d3a5e", "#0c2c4a", "#0a2236"],
-  evening: ["#2e1a36", "#4a2433", "#5e2f2a"],
-  night: ["#05060d", "#080c18", "#0a0f1f"],
-};
-
-// per-time palette: a luminous accent (bright enough for ≥4.5:1 on the dark glass),
-// the dark text that sits on it, and the rgb the glass panels are tinted toward.
-interface Pal {
+  accent: string; // = primary (kept for back-compat)
   primary: string;
   onPrimary: string;
-  surface: [number, number, number];
+  secondary: string;
+  onSecondary: string;
+  onSurface: string;
+  onSurfaceVariant: string;
+  surfaceContainer: string;
+  outlineVariant: string;
+  glassBg: string;
+  glassBorder: string;
+  vignette: string; // map depth shadow, lighter by day
+  mapDark: boolean; // pick light vs dark basemap tiles
+  mood: string;
 }
-const PALETTE: Record<string, Pal> = {
-  dawn: { primary: "#ffb38a", onPrimary: "#3a1c08", surface: [30, 22, 34] }, // warm peach
-  morning: { primary: "#8ed3f0", onPrimary: "#06283a", surface: [14, 26, 42] }, // soft sky
-  afternoon: { primary: "#3ad6e6", onPrimary: "#042a30", surface: [12, 30, 46] }, // bright cyan
-  evening: { primary: "#ff9d7a", onPrimary: "#3a160a", surface: [32, 20, 28] }, // sunset coral
-  night: { primary: "#8aa0ff", onPrimary: "#0a1240", surface: [14, 18, 40] }, // indigo
+
+type Mode = "light" | "dark";
+
+interface TimeDef {
+  mode: Mode;
+  accent: string;
+  bg: [string, string, string];
+}
+// Accents are picked to clear 4.5:1 — white text on the colour in light mode,
+// near-black text on it in dark mode (see ON_PRIMARY below).
+const TIME: Record<string, TimeDef> = {
+  dawn: { mode: "light", accent: "#db2777", bg: ["#fff4ec", "#ffe7d8", "#ffd9c6"] }, // sunrise rose
+  morning: { mode: "light", accent: "#0f766e", bg: ["#e9f6ff", "#f3fbff", "#fffdf6"] }, // fresh teal
+  afternoon: { mode: "light", accent: "#2563eb", bg: ["#e8f1ff", "#f4f9ff", "#fffefb"] }, // bright azure
+  evening: { mode: "dark", accent: "#ff8a5b", bg: ["#2a1626", "#46243a", "#5a2f2c"] }, // sunset coral
+  night: { mode: "dark", accent: "#8aa0ff", bg: ["#070a16", "#0c1326", "#0a1020"] }, // indigo
 };
 
-// weather overrides — wet/stormy/foggy skies recolour the whole scene
+const LIGHT = {
+  onSurface: "#162133",
+  onSurfaceVariant: "#516079",
+  surfaceContainer: "#e7edf7",
+  outlineVariant: "#cdd6e6",
+  glassBg: "rgba(255, 255, 255, 0.74)",
+  glassBorder: "rgba(86, 104, 136, 0.22)",
+  vignette: "rgba(22, 33, 56, 0.1)",
+  secondary: "#f59e0b",
+  onSecondary: "#3a2400",
+  onPrimary: "#ffffff",
+  mapDark: false,
+};
+const DARK = {
+  onSurface: "#dae2fd",
+  onSurfaceVariant: "#9aa9c4",
+  surfaceContainer: "#171f33",
+  outlineVariant: "#283a55",
+  glassBg: "rgba(19, 27, 46, 0.82)",
+  glassBorder: "rgba(60, 74, 100, 0.5)",
+  vignette: "rgba(6, 14, 32, 0.7)",
+  secondary: "#ffc640",
+  onSecondary: "#402d00",
+  onPrimary: "#0b1326",
+  mapDark: true,
+};
+
 const WET = new Set([
   "drizzle",
   "light drizzle",
@@ -60,64 +87,59 @@ function grad([a, b, c]: [string, string, string]): string {
   return `linear-gradient(160deg, ${a} 0%, ${b} 55%, ${c} 100%)`;
 }
 
-function rgba([r, g, b]: [number, number, number], a: number): string {
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
-}
-
 export function themeFor(partOfDay: string, weather: string | null): Theme {
-  const base = BASE[partOfDay] ?? BASE.night;
-  const pal = PALETTE[partOfDay] ?? PALETTE.night;
-  let stops = base;
-  let primary = pal.primary;
-  let onPrimary = pal.onPrimary;
-  let surface = pal.surface;
+  const t = TIME[partOfDay] ?? TIME.night;
+  const mode = t.mode;
+  const n = mode === "light" ? LIGHT : DARK;
+  let stops = t.bg;
+  let accent = t.accent;
   const w = weather ?? "";
 
   if (STORM.has(w)) {
-    stops = ["#07070e", "#120e1d", "#1a1226"]; // dark, dramatic
-    primary = "#b39bff"; // electric violet
-    onPrimary = "#1a0d3a";
-    surface = [16, 12, 28];
+    accent = mode === "light" ? "#7c3aed" : "#b39bff";
+    stops = mode === "light" ? ["#efeafe", "#f2effc", "#ece6fb"] : ["#07070e", "#120e1d", "#1a1226"];
   } else if (WET.has(w)) {
-    stops = ["#0a1822", "#10242f", "#0c1b26"]; // cool, rain-blue
-    primary = "#6cc0e8"; // rain blue
-    onPrimary = "#052433";
-    surface = [12, 24, 32];
+    accent = mode === "light" ? "#2563eb" : "#6cc0e8";
+    stops = mode === "light" ? ["#e8f0fb", "#eef3fa", "#e7eef7"] : ["#0a1822", "#10242f", "#0c1b26"];
   } else if (FOG.has(w)) {
-    stops = ["#1a1d22", "#24282e", "#1c2026"]; // muted grey
-    primary = "#b8c2cc"; // cool grey
-    onPrimary = "#1c2228";
-    surface = [24, 26, 30];
+    accent = mode === "light" ? "#475569" : "#b8c2cc";
+    stops = mode === "light" ? ["#eef1f5", "#f1f3f6", "#e9ecf1"] : ["#1a1d22", "#24282e", "#1c2026"];
   } else if (GREY.has(w)) {
-    // greyer, slightly darker version of the time-of-day base + a desaturated accent
-    stops = [blend(base[0], "#15171c", 0.45), blend(base[1], "#15171c", 0.45), blend(base[2], "#15171c", 0.45)];
-    primary = blend(pal.primary, "#9aa3ad", 0.4);
-    surface = [blendN(surface[0], 21, 0.4), blendN(surface[1], 23, 0.4), blendN(surface[2], 28, 0.4)];
+    accent = blend(t.accent, mode === "light" ? "#64748b" : "#9aa3ad", 0.4);
+    stops = [
+      blend(t.bg[0], mode === "light" ? "#e4e7ec" : "#15171c", 0.4),
+      blend(t.bg[1], mode === "light" ? "#e4e7ec" : "#15171c", 0.4),
+      blend(t.bg[2], mode === "light" ? "#e4e7ec" : "#15171c", 0.4),
+    ];
   }
 
-  const border: [number, number, number] = [surface[0] + 34, surface[1] + 38, surface[2] + 48];
-
   return {
+    mode,
     background: grad(stops),
-    accent: primary,
-    primary,
-    onPrimary,
-    glassBg: rgba(surface, 0.82),
-    glassBorder: rgba(border, 0.5),
+    accent,
+    primary: accent,
+    onPrimary: n.onPrimary,
+    secondary: n.secondary,
+    onSecondary: n.onSecondary,
+    onSurface: n.onSurface,
+    onSurfaceVariant: n.onSurfaceVariant,
+    surfaceContainer: n.surfaceContainer,
+    outlineVariant: n.outlineVariant,
+    glassBg: n.glassBg,
+    glassBorder: n.glassBorder,
+    vignette: n.vignette,
+    mapDark: n.mapDark,
     mood: weather ? `${partOfDay} · ${weather}` : partOfDay,
   };
 }
 
-function blendN(a: number, b: number, t: number): number {
-  return Math.round(a + (b - a) * t);
-}
-function blend(hex: string, with_: string, t: number): string {
+function blend(hex: string, with_: string, ratio: number): string {
   const a = parse(hex);
   const b = parse(with_);
-  const m = (i: number) => Math.round(a[i] + (b[i] - a[i]) * t);
-  return `#${[m(0), m(1), m(2)].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
+  const m = (i: number) => Math.round(a[i] + (b[i] - a[i]) * ratio);
+  return `#${[m(0), m(1), m(2)].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
 }
 function parse(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const num = parseInt(hex.slice(1), 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
