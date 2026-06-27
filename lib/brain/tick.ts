@@ -4,6 +4,7 @@ import { positionAlong, polylineKm, type LatLon } from "../journey/geo";
 import { chooseNextDestination } from "../journey/destinations";
 import type { Leg } from "../journey/routing";
 import { trafficAt } from "../journey/traffic";
+import { istLabel } from "../time";
 import { partOfDay, walkingLine, arrivingLine, restingLine } from "./templates";
 import { weatherAside, type WeatherObs } from "../perceive/weather";
 import type { MoonInfo } from "../perceive/sky";
@@ -145,7 +146,7 @@ export function runTick(
   // ETA to the next city (in-world minutes) and his in-world clock label
   const remainingKm = (1 - progress) * legKmVal;
   const etaMin = resting ? null : arrived ? 0 : effKmPerMin > 0 ? Math.round(remainingKm / effKmPerMin) : null;
-  const clock = worldClockLabel(now);
+  const clock = istLabel(now); // real IST wall clock
 
   const pos = positionAlong(activeLeg.polyline, progress);
   const here = cityByName(activeLeg.fromCity) ?? UNKNOWN; // where he set out from
@@ -304,12 +305,3 @@ function round(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-const WORLD_EPOCH = new Date(2026, 0, 1, 0, 0, 0, 0).getTime(); // worldClock's base
-
-/** "Day 2 · 14:20" from an in-world Date. */
-function worldClockLabel(now: Date): string {
-  const day = Math.floor((now.getTime() - WORLD_EPOCH) / 86400000) + 1;
-  const hh = String(now.getHours()).padStart(2, "0");
-  const mm = String(now.getMinutes()).padStart(2, "0");
-  return `Day ${day} · ${hh}:${mm}`;
-}

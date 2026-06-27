@@ -5,14 +5,14 @@
  * independently of the Next.js request lifecycle. Each tick runs the pure hot
  * path and persists one event + the advanced world state.
  *
- * Elango lives on his own accelerated clock so a full day/night cycle passes in
- * minutes (and the day/night branch is deterministic per tick for tests).
+ * Elango lives on real Indian Standard Time — he walks by day and rests at night,
+ * IST. Pace is a separate knob (WORLD_MIN_PER_TICK = sim-minutes travelled per tick).
  *
  * Env:
  *   TICK_MS            tick interval (default 8000; spec target is 30–60s)
  *   MAX_TICKS          stop after N ticks (tests/demos; default: run forever)
- *   WORLD_START_HOUR   in-world hour at tick 0 (default 6 = dawn)
- *   WORLD_MIN_PER_TICK in-world minutes advanced per tick (default 20)
+ *   WORLD_MIN_PER_TICK travel distance per tick, as sim-minutes of road (default 20)
+ *   MOCK_HOUR          force the IST hour (tests/demos)
  */
 import { performance } from "node:perf_hooks";
 import { loadEnv } from "../lib/env";
@@ -33,15 +33,16 @@ import { makeBudget } from "../lib/brain/budget";
 import { renderPostcard } from "../lib/organs/postcard";
 import { eyesAvailable, observe } from "../lib/organs/eyes";
 import { getPlacePhoto, fetchImageBase64 } from "../lib/perceive/photo";
+import { istWallClock } from "../lib/time";
 
 loadEnv();
 
 const TICK_MS = Number(process.env.TICK_MS ?? 8000);
 const MAX_TICKS = process.env.MAX_TICKS ? Number(process.env.MAX_TICKS) : Infinity;
-const WORLD_START_HOUR = Number(process.env.WORLD_START_HOUR ?? 6);
-const WORLD_MIN_PER_TICK = Number(process.env.WORLD_MIN_PER_TICK ?? 20);
+const WORLD_MIN_PER_TICK = Number(process.env.WORLD_MIN_PER_TICK ?? 20); // pace knob (sim-minutes of travel per tick)
+const MOCK_HOUR = process.env.MOCK_HOUR ? Number(process.env.MOCK_HOUR) : null; // force IST hour (tests)
 const VOICE_LIMIT = process.env.VOICE_LIMIT ? Number(process.env.VOICE_LIMIT) : Infinity;
-const SLEEP_IN_WORKER = process.env.SLEEP_IN_WORKER === "1"; // run consolidate at in-world midnight
+const SLEEP_IN_WORKER = process.env.SLEEP_IN_WORKER === "1"; // run consolidate at midnight IST
 
 let running = true;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -56,10 +57,11 @@ const budget = makeBudget({
   minEmotion: process.env.BUDGET_MIN_EMOTION ? Number(process.env.BUDGET_MIN_EMOTION) : 0.25,
 });
 
-/** Deterministic in-world time for a given tick number. */
-export function worldClock(tickCount: number): Date {
-  const totalMin = WORLD_START_HOUR * 60 + tickCount * WORLD_MIN_PER_TICK;
-  return new Date(2026, 0, 1, 0, totalMin); // minutes overflow into hours/days
+/** Real IST wall clock (optionally hour-forced for tests via MOCK_HOUR). */
+function nowIST(): Date {
+  const d = istWallClock();
+  if (MOCK_HOUR !== null) d.setHours(MOCK_HOUR);
+  return d;
 }
 
 async function main() {
@@ -70,8 +72,12 @@ async function main() {
   while (running && n < MAX_TICKS) {
     const state = await getOrInitWorldState();
 
-    // ---- sleep pass: consolidate the day at the in-world midnight rollover ----
-    const day = Math.floor((WORLD_START_HOUR * 60 + state.tickCount * WORLD_MIN_PER_TICK) / 1440);
+    // ---- real IST clock drives time of day, sky, pace context, and theme ----
+    const tick = state.tickCount + 1;
+    const inWorldDate = nowIST();
+
+    // ---- sleep pass: consolidate the day at real IST midnight ----
+    const day = Math.floor(inWorldDate.getTime() / 86400000);
     if (SLEEP_IN_WORKER && prevDay >= 0 && day > prevDay) {
       const job = consolidate()
         .then((r) => console.log(`[worker]   ↳ sleep pass: ${JSON.stringify(r)}`))
@@ -82,8 +88,6 @@ async function main() {
     prevDay = day;
 
     // ---- perceive: real senses (cached weather + computed moon), off the hot timer ----
-    const tick = state.tickCount + 1;
-    const inWorldDate = worldClock(tick);
     const senses: Senses = {
       weather: await getWeather(state.lat, state.lon),
       moon: moonPhase(new Date()),

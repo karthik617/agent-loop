@@ -125,6 +125,16 @@ help → "desperate"/terse but still responsive; a bus ride advances even while 
 **E2E:** peril → rescue banner → coffee folds → peril clears + patron credited; budget cap 1 → only
 1 of N beats earns voice — **passing**.
 
+## Phase 14 — Real IST clock + adaptive theme ✅
+The clock now follows **real Indian Standard Time** (`lib/time.ts` `istWallClock`/`istLabel`,
+`Asia/Kolkata`) — he walks by day and rests at night, IST; the header shows e.g. "Fri 27 Jun · 14:30 IST".
+Pace decoupled from the clock (`WORLD_MIN_PER_TICK` is now just a travel knob; `MOCK_HOUR` forces an hour
+for tests). The dashboard **theme adapts to time + weather** (`lib/theme.ts` `themeFor`): a full-bleed
+gradient by part-of-day, recoloured for rain/storm/fog/overcast, with a time-tinted accent and a 1.5s
+transition. Worker drives the loop on `istWallClock()`; sleep pass runs at real IST midnight.
+**E2E:** uses `MOCK_HOUR` for deterministic day/night; clock label ends "… IST". Unit-tested: IST parsing,
+theme palettes by time+weather.
+
 ## Phase 13 — Sense of time, traffic-aware pace, content provenance ✅
 Pace is now **clock + traffic driven**, not a flat 18 km/tick: `getLeg` captures OSRM free-flow
 `durationSec` (migration 0009, straight-line estimate at 45 km/h), `lib/journey/traffic.ts` gives a

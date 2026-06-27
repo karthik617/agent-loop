@@ -90,7 +90,7 @@ describe("runTick", () => {
     expect(rush.act.movedKm).toBeLessThan(midday.act.movedKm);
     expect(rush.act.traffic).toBe("heavy");
     expect(rush.act.etaMin).toBeGreaterThan(0);
-    expect(rush.perceive.clock).toMatch(/Day \d+ · \d\d:\d\d/);
+    expect(rush.perceive.clock).toMatch(/· \d\d:\d\d IST$/);
   });
 
   it("follows the audience vote for the next destination (Phase 11)", () => {
