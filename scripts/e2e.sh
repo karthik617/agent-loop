@@ -37,7 +37,7 @@ docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 # MOCK_WEATHER keeps the burst deterministic (no Open-Meteo dependency in CI).
 # VOICE_LIMIT caps real Ollama calls so the burst stays fast.
-MAX_TICKS=24 TICK_MS=20 WORLD_START_HOUR=6 WORLD_MIN_PER_TICK=40 MOCK_WEATHER=thunderstorm:38 \
+MAX_TICKS=24 TICK_MS=20 MOCK_HOUR=6 WORLD_MIN_PER_TICK=40 MOCK_WEATHER=thunderstorm:38 \
   VOICE_LIMIT=2 npm run -s worker >/tmp/elango-e2e-worker.log 2>&1 \
   || { cat /tmp/elango-e2e-worker.log; fail "worker run failed"; }
 pass "worker produced ticks"
@@ -147,7 +147,7 @@ say "Phase 3 — graceful degradation (Ollama unreachable)"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 OLLAMA_HOST="http://127.0.0.1:1" VOICE_TIMEOUT_MS=3000 MOCK_WEATHER=thunderstorm:38 \
-  MAX_TICKS=3 TICK_MS=20 WORLD_START_HOUR=10 VOICE_LIMIT=3 \
+  MAX_TICKS=3 TICK_MS=20 MOCK_HOUR=10 VOICE_LIMIT=3 \
   npm run -s worker >/tmp/elango-e2e-degrade.log 2>&1 \
   || { cat /tmp/elango-e2e-degrade.log; fail "degraded worker crashed"; }
 EVTS=$(docker compose exec -T db psql -U elango -d elango -tA -c "SELECT count(*) FROM tick_event;")
@@ -267,7 +267,7 @@ pass "Phase 6 relationships OK — returning viewer recognised"
 say "Phase 7 — beats fire and are paced (not every tick)"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=16 TICK_MS=15 WORLD_START_HOUR=10 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 MOCK_SIGNAL=mood \
+MAX_TICKS=16 TICK_MS=15 MOCK_HOUR=10 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 MOCK_SIGNAL=mood \
   npm run -s worker >/tmp/elango-e2e-beats.log 2>&1 || { cat /tmp/elango-e2e-beats.log; fail "beat worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -287,7 +287,7 @@ pass "Phase 7 pacing OK"
 say "Phase 7 — a festival becomes a quest arc"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=3 TICK_MS=15 WORLD_START_HOUR=10 VOICE_LIMIT=0 MOCK_SIGNAL=quest \
+MAX_TICKS=3 TICK_MS=15 MOCK_HOUR=10 VOICE_LIMIT=0 MOCK_SIGNAL=quest \
   npm run -s worker >/tmp/elango-e2e-quest.log 2>&1 || { cat /tmp/elango-e2e-quest.log; fail "quest worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -306,7 +306,7 @@ say "Phase 8 — peril triggers a rescue, a gift saves him"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 psql "DELETE FROM person WHERE handle='hero';" >/dev/null  # clean slate (person persists across runs)
-seed_tick() { MAX_TICKS=1 TICK_MS=10 WORLD_START_HOUR=10 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
+seed_tick() { MAX_TICKS=1 TICK_MS=10 MOCK_HOUR=10 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
 seed_tick                                                  # seed world_state
 psql "UPDATE world_state SET energy = 10;" >/dev/null      # drive him into peril
 seed_tick                                                  # one tick recomputes peril
@@ -338,7 +338,7 @@ pass "rescue complete — coffee folded, peril cleared, patron credited"
 say "Phase 8 — budget guard caps expensive voice"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=10 TICK_MS=15 WORLD_START_HOUR=10 WORLD_MIN_PER_TICK=40 BUDGET_HOURLY=1 MOCK_SIGNAL=mood \
+MAX_TICKS=10 TICK_MS=15 MOCK_HOUR=10 WORLD_MIN_PER_TICK=40 BUDGET_HOURLY=1 MOCK_SIGNAL=mood \
   npm run -s worker >/tmp/elango-e2e-budget.log 2>&1 || { cat /tmp/elango-e2e-budget.log; fail "budget worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -359,7 +359,7 @@ say "Phase 9 — postcards at milestones; cold organs off don't disturb the loop
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 # no EYES_ENABLED → Eyes/Dreams stay off; the loop must be unaffected
-MAX_TICKS=14 TICK_MS=15 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 \
+MAX_TICKS=14 TICK_MS=15 MOCK_HOUR=8 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 \
   npm run -s worker >/tmp/elango-e2e-organs.log 2>&1 || { cat /tmp/elango-e2e-organs.log; fail "organs worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -386,7 +386,7 @@ docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state; TRUNCATE leg_geometry;" >/dev/null
 # ROUTING_OFFLINE keeps E2E deterministic (straight-line legs, no OSRM network);
 # real OSM geometry is exercised by the worker smoke run + npm run build-route.
-MAX_TICKS=30 TICK_MS=12 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=50 VOICE_LIMIT=0 ROUTING_OFFLINE=1 \
+MAX_TICKS=30 TICK_MS=12 MOCK_HOUR=8 WORLD_MIN_PER_TICK=50 VOICE_LIMIT=0 ROUTING_OFFLINE=1 \
   npm run -s worker >/tmp/elango-e2e-route.log 2>&1 || { cat /tmp/elango-e2e-route.log; fail "dynamic-path worker crashed"; }
 VISITED="$(psql "SELECT jsonb_array_length(visited) FROM world_state;")"
 LEGS="$(psql "SELECT count(*) FROM leg_geometry;")"
@@ -492,11 +492,11 @@ firstSpeed() {  # speed (km/h) of the first moving event in /api/state
 
 say "Phase 13 — rush hour vs midday pace (traffic slows him)"
 docker compose exec -T db psql -U elango -d elango -c "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_START_HOUR=8 WORLD_MIN_PER_TICK=30 \
+MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 MOCK_HOUR=8 WORLD_MIN_PER_TICK=30 \
   npm run -s worker >/dev/null 2>&1 || fail "rush worker crashed"
 RUSH="$(firstSpeed)" || fail "rush telemetry missing"
 docker compose exec -T db psql -U elango -d elango -c "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_START_HOUR=11 WORLD_MIN_PER_TICK=30 \
+MAX_TICKS=4 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 MOCK_HOUR=11 WORLD_MIN_PER_TICK=30 \
   npm run -s worker >/dev/null 2>&1 || fail "midday worker crashed"
 MID="$(firstSpeed)" || fail "midday telemetry missing"
 [ "$RUSH" -lt "$MID" ] || fail "traffic did not slow him (rush=$RUSH midday=$MID km/h)"

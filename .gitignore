@@ -43,3 +43,5 @@ next-env.d.ts
 
 # external tooling state (not part of this project)
 asterix_story_log.json
+
+.playwright*

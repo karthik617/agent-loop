@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import { themeFor } from "@/lib/theme";
 
 // Leaflet touches `window`, so load the map client-side only.
 const ElangoMap = dynamic(() => import("./ElangoMap"), {
@@ -183,16 +184,30 @@ export default function Home() {
 
   const feed = useMemo(() => [...events].reverse(), [events]);
   const latest = feed[0];
+  const theme = useMemo(
+    () => themeFor(latest?.perceive.partOfDay ?? "night", latest?.perceive.weather ?? null),
+    [latest?.perceive.partOfDay, latest?.perceive.weather],
+  );
   const postcard = useMemo(() => feed.find((e) => e.hands)?.hands ?? null, [feed]);
   const lastEyes = useMemo(() => feed.find((e) => e.eyes)?.eyes ?? null, [feed]);
 
   return (
     <main className="mx-auto min-h-screen max-w-5xl px-5 py-8 text-neutral-100">
+      {/* full-bleed sky that turns with IST time + weather */}
+      <div
+        aria-hidden
+        className="fixed inset-0 -z-10"
+        style={{ background: theme.background, transition: "background 1.5s ease" }}
+      />
       <header className="mb-6 flex items-baseline justify-between">
         <h1 className="text-3xl font-bold tracking-tight">
           Elango <span className="text-neutral-500">· live</span>
           {latest?.perceive.clock && (
-            <span className="ml-3 align-middle text-sm font-normal text-neutral-400">
+            <span
+              className="ml-3 align-middle text-sm font-normal"
+              style={{ color: theme.accent }}
+              title={`vibe: ${theme.mood}`}
+            >
               🕒 {latest.perceive.clock}
             </span>
           )}
