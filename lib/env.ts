@@ -7,7 +7,6 @@ export const env = {
   databaseUrl: () => required("DATABASE_URL"),
   ollamaHost: () => process.env.OLLAMA_HOST ?? "http://localhost:11434",
   voiceModel: () => process.env.OLLAMA_VOICE_MODEL ?? "llama3.2:3b",
-  voiceModelAlt: () => process.env.OLLAMA_VOICE_MODEL_ALT ?? "qwen2.5:7b",
   embedModel: () => process.env.OLLAMA_EMBED_MODEL ?? "nomic-embed-text",
 };
 

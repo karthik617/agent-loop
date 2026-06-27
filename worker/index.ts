@@ -121,7 +121,10 @@ async function main() {
 
     // ---- cold tier: a postcard at milestones; dreams stubbed on CPU ----
     const beat = beatChoice.event;
-    const milestone = result.decide.intent === "arriving" || (beat ? beat.score >= 0.6 : false);
+    // an arrival is a milestone even when he's low-energy ("struggling" masks the
+    // arriving intent) — detect it from the leg change, not the intent label.
+    const arrivedNow = result.next.fromCity !== state.fromCity;
+    const milestone = arrivedNow || (beat ? beat.score >= 0.6 : false);
     const pCtx = {
       city: result.perceive.city,
       partOfDay: result.perceive.partOfDay,
