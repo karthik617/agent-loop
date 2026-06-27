@@ -50,6 +50,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // async warm-tier work in flight — drained before shutdown so it isn't cut off
 const inflight = new Set<Promise<unknown>>();
 let voiceCount = 0;
+let lastWeather: Awaited<ReturnType<typeof getWeather>> = null; // carried forward on a fetch miss
 
 // budget guard: only the big moments earn the (relatively) expensive Voice organ
 const budget = makeBudget({
@@ -88,8 +89,10 @@ async function main() {
     prevDay = day;
 
     // ---- perceive: real senses (cached weather + computed moon), off the hot timer ----
+    const freshWeather = await getWeather(state.lat, state.lon);
+    if (freshWeather) lastWeather = freshWeather;
     const senses: Senses = {
-      weather: await getWeather(state.lat, state.lon),
+      weather: freshWeather ?? lastWeather, // never blank the sky on a single fetch miss
       moon: moonPhase(new Date()),
     };
 

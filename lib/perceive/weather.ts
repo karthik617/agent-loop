@@ -96,14 +96,19 @@ export async function getWeather(lat: number, lon: number): Promise<WeatherObs |
   const mock = mockWeather();
   if (mock) return mock;
 
-  const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  // round to ~11km so a whole area shares one cached reading (fewer fetches, fewer misses)
+  const key = `${lat.toFixed(1)},${lon.toFixed(1)}`;
   const hit = cache.get(key);
   const now = Date.now();
-  if (hit && now - hit.ts < CACHE_MS) return hit.obs;
+  if (hit && hit.obs && now - hit.ts < CACHE_MS) return hit.obs;
 
   const obs = await fetchFromApi(lat, lon);
-  cache.set(key, { obs, ts: now });
-  return obs;
+  if (obs) {
+    cache.set(key, { obs, ts: now });
+    return obs;
+  }
+  // a transient failure shouldn't blank the sky — reuse the last good reading here
+  return hit?.obs ?? null;
 }
 
 /** A short spoken aside about the weather, or "" when not worth mentioning. */
