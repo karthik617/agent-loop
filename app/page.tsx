@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { themeFor } from "@/lib/theme";
 import type { BotMarker, EncounterPin } from "./ElangoMap";
@@ -78,21 +78,13 @@ type Event = {
   eyes: { observation: string; model: string } | null;
 };
 
-function Icon({ name, className = "" }: { name: string; className?: string }) {
+function Icon({ name, className = "", style }: { name: string; className?: string; style?: React.CSSProperties }) {
   return (
-    <span aria-hidden className={`material-symbols-outlined ${className}`}>
+    <span aria-hidden style={style} className={`material-symbols-outlined ${className}`}>
       {name}
     </span>
   );
 }
-
-const BEAT_STYLE: Record<string, string> = {
-  reaction: "bg-rose-500/15 border-rose-500/40 text-rose-600",
-  mood: "bg-amber-500/15 border-amber-500/40 text-amber-600",
-  detour: "bg-primary/15 border-primary/40 text-primary",
-  quest: "bg-violet-500/15 border-violet-500/40 text-violet-600",
-  stakes: "bg-red-500/20 border-red-500/50 text-red-600",
-};
 
 const MOOD_ICON: Record<string, string> = {
   content: "sentiment_satisfied",
@@ -111,6 +103,13 @@ const DEFAULT_META: Omit<BotMeta, "slug"> = {
 
 function lineOf(e: Event): string {
   return e.voice?.text || e.act.storyTemplate;
+}
+
+/** Whether an event carries a real, model-spoken line (a single voiced line or a
+ *  two-voice exchange). The "watch" centre and the cold-load focus lead with these
+ *  so the screen never opens on a canned template or a stalled "writing…" cue. */
+function isRealMoment(e: Event): boolean {
+  return (e.voice?.text?.trim().length ?? 0) > 0 || (e.voice?.lines?.length ?? 0) > 0;
 }
 
 /** The character's real line if it has landed; otherwise a quiet "writing…" cue —
@@ -167,22 +166,57 @@ function Stamp({ e }: { e: Event }) {
 const byId = <T extends { botId?: string; slug?: string }>(arr: T[], key: "botId" | "slug") =>
   Object.fromEntries(arr.map((x) => [x[key], x])) as Record<string, T>;
 
+/** A gentle, one-line recap of what your character did while you were gone — built
+ *  client-side from the live buffer (Phase 19). Phase 21 voices it from the server
+ *  diary. Returns null when there's nothing worth saying, so the card never nags. */
+function buildDigest(events: Event[], botId: string, name: string, sinceMs: number): string | null {
+  const evs = events.filter(
+    (e) => new Date(e.ts).getTime() > sinceMs && (e.botId === botId || e.participants?.includes(botId)),
+  );
+  if (!evs.length) return null;
+  const cities = [...new Set(evs.filter((e) => e.botId === botId).map((e) => e.perceive.city).filter(Boolean))];
+  const encounters = evs.filter((e) => e.kind === "encounter").length;
+  const messages = evs.filter((e) => e.kind === "message").length;
+  const lines = evs.filter((e) => e.botId === botId && isRealMoment(e)).length;
+
+  const parts: string[] = [];
+  if (cities.length) parts.push(`made it to ${cities[cities.length - 1]}`);
+  if (encounters) parts.push(`crossed paths with ${encounters === 1 ? "someone" : `${encounters} others`}`);
+  if (messages) parts.push(`traded ${messages === 1 ? "a message" : `${messages} messages`}`);
+  if (!parts.length && lines) parts.push("spent a quiet while, thinking out loud");
+  if (!parts.length) return null;
+  return `While you were away, ${name} ${parts.join(", ")}.`;
+}
+
 export default function Home() {
   const [statesById, setStatesById] = useState<Record<string, State>>({});
   const [bots, setBots] = useState<BotMeta[]>([]);
   const [relationships, setRelationships] = useState<Rel[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
-  const [connected, setConnected] = useState(false);
-  const [focusBotId, setFocusBotId] = useState<string | null>(null);
+  const [connected, setConnected] = useState(true);
+  // the character you're watching — drives the Now line, vitals, digest & chat.
+  const [watchId, setWatchId] = useState<string | null>(() =>
+    typeof window !== "undefined" ? localStorage.getItem("elango_watch") : null,
+  );
+  // an optional feed filter (the unified campfire feed stays the default).
+  const [onlyWatched, setOnlyWatched] = useState(false);
+  const [view, setView] = useState<"watch" | "more">("watch");
   const [director, setDirector] = useState<{ mood: string } | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
+
+  const [onboardOpen, setOnboardOpen] = useState(
+    () => typeof window !== "undefined" && !localStorage.getItem("elango_onboarded"),
+  );
+  const [digest, setDigest] = useState<string | null>(null);
+  const digestDone = useRef(false);
+  const [idle, setIdle] = useState(false);
 
   const [handle, setHandle] = useState<string>(() =>
     typeof window !== "undefined" ? localStorage.getItem("elango_handle") || "" : "",
   );
+  const [editingHandle, setEditingHandle] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [recipient, setRecipient] = useState<string>("elango");
 
   const [me, setMe] = useState<{ handle: string; bond: string; summary: string } | null>(null);
   const [poll, setPoll] = useState<{
@@ -204,6 +238,26 @@ export default function Home() {
     return () => clearInterval(id);
   }, []);
 
+  // idle → let the world rest in your periphery: dim the chrome, keep the map calm.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      t = setTimeout(() => setIdle(true), 60000);
+    };
+    const wake = () => {
+      setIdle(false);
+      clearTimeout(t);
+      arm();
+    };
+    const evs: (keyof WindowEventMap)[] = ["pointermove", "pointerdown", "keydown", "scroll"];
+    arm();
+    evs.forEach((e) => window.addEventListener(e, wake, { passive: true }));
+    return () => {
+      clearTimeout(t);
+      evs.forEach((e) => window.removeEventListener(e, wake));
+    };
+  }, []);
+
   useEffect(() => {
     const es = new EventSource("/api/stream");
     es.addEventListener("open", () => setConnected(true));
@@ -215,6 +269,29 @@ export default function Home() {
       setEvents(d.events ?? []);
       if (d.director) setDirector(d.director);
       if (d.scenarios) setScenarios(d.scenarios);
+      // one-time gentle "while you were away" recap for a returning viewer — computed
+      // in this callback (not synchronously in an effect) from the snapshot buffer.
+      if (!digestDone.current) {
+        digestDone.current = true;
+        try {
+          const evs: Event[] = d.events ?? [];
+          const last = Number(localStorage.getItem("elango_last_seen") || 0);
+          const watched =
+            localStorage.getItem("elango_watch") ?? evs.filter(isRealMoment).at(-1)?.botId ?? null;
+          if (last && watched && Date.now() - last > 5 * 60 * 1000) {
+            const bm = (d.bots ?? []).find((b: BotMeta) => b.slug === watched);
+            const name = bm?.name ?? (watched === "elango" ? "Elango" : watched);
+            setDigest(buildDigest(evs, watched, name, last));
+          }
+        } catch {
+          /* localStorage unavailable — skip the recap */
+        }
+        try {
+          localStorage.setItem("elango_last_seen", String(Date.now()));
+        } catch {
+          /* ignore */
+        }
+      }
     });
     es.addEventListener("update", (e) => {
       const d = JSON.parse((e as MessageEvent).data);
@@ -237,6 +314,15 @@ export default function Home() {
 
   const feed = useMemo(() => [...events].reverse(), [events]);
   const latest = feed[0];
+  const realMoments = useMemo(() => feed.filter(isRealMoment), [feed]);
+
+  // who the UI centres on: your chosen character, else the freshest real moment, else
+  // the first bot awake. This is what makes the cold load open on something alive.
+  const cast = Object.values(statesById);
+  const watch = watchId ?? realMoments[0]?.botId ?? cast[0]?.botId ?? "elango";
+  const watchState = statesById[watch] ?? null;
+  const watchName = meta(watch).name;
+
   // Theme follows the latest *tick* with a real time-of-day — message/scenario/
   // encounter events carry no partOfDay, so they must not drag the whole UI to night.
   const themeBeat = useMemo(() => feed.find((e) => e.perceive.partOfDay), [feed]);
@@ -245,11 +331,10 @@ export default function Home() {
     [themeBeat?.perceive.partOfDay, themeBeat?.perceive.weather],
   );
 
-  // the focused bot (or the anchor) drives the vitals panel
-  const focus = focusBotId ?? "elango";
-  const focusState = statesById[focus] ?? Object.values(statesById)[0] ?? null;
   const latestOf = (id: string) => feed.find((e) => e.botId === id && (e.act?.speedKmh != null || e.perceive.weather != null));
-  const focusLatest = latestOf(focus) ?? latest;
+  // the focused character's most recent *real* line for the big "Now" panel
+  const watchLine = realMoments.find((e) => e.botId === watch) ?? realMoments[0] ?? latest ?? null;
+  const watchLatest = latestOf(watch) ?? watchLine ?? latest;
 
   const mapBots: BotMarker[] = useMemo(
     () =>
@@ -271,16 +356,27 @@ export default function Home() {
     [feed],
   );
 
-  const visibleFeed = useMemo(
-    () =>
-      feed
-        .filter(shown) // hide silent in-between ticks → the feed is all real, narrated moments
-        .filter((e) => (focusBotId ? e.botId === focusBotId || e.participants?.includes(focusBotId) : true)),
-    [feed, focusBotId],
-  );
+  const visibleFeed = feed
+    .filter(shown) // hide silent in-between ticks → the feed is all real, narrated moments
+    .filter((e) => (onlyWatched ? e.botId === watch || e.participants?.includes(watch) : true));
 
   const relsOf = (id: string) =>
     relationships.filter((r) => r.a === id).map((r) => `${r.kind} of ${meta(r.b).name}`);
+
+  function chooseWatch(id: string | null) {
+    setWatchId(id);
+    try {
+      if (id) localStorage.setItem("elango_watch", id);
+      else localStorage.removeItem("elango_watch");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function dismissOnboard() {
+    setOnboardOpen(false);
+    localStorage.setItem("elango_onboarded", "1");
+  }
 
   async function vote(city: string) {
     localStorage.setItem("elango_handle", handle);
@@ -302,7 +398,7 @@ export default function Home() {
       await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text, handle, bot: recipient }),
+        body: JSON.stringify({ text, handle, bot: watch }),
       });
       setDraft("");
     } finally {
@@ -315,16 +411,15 @@ export default function Home() {
     await fetch("/api/support", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ kind, handle, bot: focus }),
+      body: JSON.stringify({ kind, handle, bot: watch }),
     }).catch(() => {});
   }
 
-  const cast = Object.values(statesById);
-  const focusName = meta(focus).name;
+  const talkTo = watch;
 
   return (
     <main
-      className="mx-auto min-h-dvh max-w-6xl px-4 py-6 text-on-surface sm:px-6 sm:py-8"
+      className="mx-auto min-h-dvh max-w-5xl px-4 py-6 text-on-surface sm:px-6 sm:py-10"
       style={
         {
           "--color-primary": theme.primary,
@@ -343,10 +438,11 @@ export default function Home() {
     >
       <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: "background 1.5s ease" }} />
 
-      <header className="mb-5 flex items-center justify-between gap-3">
+      {/* ── Header: just the world's name + its clock. Nothing to monitor. ── */}
+      <header className="mb-6 flex items-center justify-between gap-3">
         <h1 className="flex flex-wrap items-baseline gap-x-3 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
           <span>
-            Elango & the cast <span className="font-normal text-on-surface-variant">· live</span>
+            Elango &amp; the cast <span className="font-normal text-on-surface-variant">· live</span>
           </span>
           {latest?.perceive.clock && (
             <span className="inline-flex items-center gap-1 font-mono text-sm font-medium" style={{ color: theme.accent }} title={`vibe: ${theme.mood}`}>
@@ -354,178 +450,211 @@ export default function Home() {
               {latest.perceive.clock}
             </span>
           )}
-          {director?.mood && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 font-mono text-xs font-medium text-amber-600" title="the director's current temperament">
-              <Icon name="theaters" className="!text-sm" /> director: {director.mood}
-            </span>
-          )}
         </h1>
-        <span className={`flex shrink-0 items-center gap-2 font-mono text-xs ${connected ? "text-primary" : "text-on-surface-variant"}`}>
-          <span className={`h-2 w-2 rounded-full ${connected ? "bg-primary" : "bg-outline"}`} style={connected ? { boxShadow: `0 0 8px ${theme.primary}` } : undefined} />
-          {connected ? "connected" : "offline"}
-        </span>
+        {!connected && (
+          <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs text-on-surface-variant">
+            <Icon name="cloud_off" className="!text-sm" /> reconnecting…
+          </span>
+        )}
       </header>
 
-      <div className="space-y-4">
-        {/* alert: the focused bot needs help */}
-        {focusState?.needsHelp && (
-          <div className="glass-panel flex flex-wrap items-center gap-3 rounded-2xl border-red-500/50 px-4 py-3 text-sm">
-            <span className="flex items-center gap-1.5 font-semibold text-red-600">
-              <Icon name="warning" className="!text-lg" /> {focusName} needs help!
+      {/* ── One-breath onboarding: what am I even looking at? ── */}
+      {onboardOpen && (
+        <div className="glass-panel mb-4 flex items-start gap-3 rounded-2xl px-4 py-3 text-sm">
+          <Icon name="public" className="!text-lg shrink-0" style={{ color: theme.accent }} />
+          <p className="text-on-surface-variant">
+            These are <span className="text-on-surface">AI characters living real lives</span> across the world, in real time.
+            Watch quietly, or say something to anyone.
+          </p>
+          <button onClick={dismissOnboard} aria-label="Dismiss" className="ml-auto shrink-0 rounded-full p-1 text-on-surface-variant hover:text-on-surface">
+            <Icon name="close" className="!text-base" />
+          </button>
+        </div>
+      )}
+
+      {/* ── While you were away — the warm front door for a returning viewer ── */}
+      {digest && (
+        <div className="glass-panel mb-4 flex flex-wrap items-center gap-2 rounded-2xl border-primary/30 px-4 py-3 text-sm">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full" style={{ background: meta(watch).color, color: "#0b1326" }}>
+            <Icon name={meta(watch).icon} className="!text-base" />
+          </span>
+          <span className="text-on-surface">{digest}</span>
+          {me && <span className="text-on-surface-variant">Good to see you back, {me.handle}.</span>}
+          <button onClick={() => setDigest(null)} aria-label="Dismiss" className="ml-auto shrink-0 rounded-full p-1 text-on-surface-variant hover:text-on-surface">
+            <Icon name="close" className="!text-base" />
+          </button>
+        </div>
+      )}
+
+      {/* ── A character could use a hand — warm, optional, never an alarm ── */}
+      {watchState?.needsHelp && (
+        <div className="glass-panel mb-4 flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm">
+          <span className="flex items-center gap-1.5 font-medium" style={{ color: theme.secondary }}>
+            <Icon name="volunteer_activism" className="!text-lg" /> {watchName} could use a hand
+          </span>
+          <span className="text-on-surface-variant">{watchState.peril}</span>
+          <div className="ml-auto flex gap-2">
+            <button onClick={() => support("coffee")} className="flex items-center gap-1 rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-on-secondary transition-transform active:scale-95">
+              <Icon name="local_cafe" className="!text-base" /> Coffee
+            </button>
+            <button onClick={() => support("bus")} className="flex items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-transform active:scale-95">
+              <Icon name="directions_bus" className="!text-base" /> Bus
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── The hero: a living map of the cast across the world ── */}
+      <section className="glass-panel overflow-hidden rounded-3xl p-2.5">
+        <div role="region" aria-label="Live map of the cast across the world" className="relative h-[340px] w-full overflow-hidden rounded-2xl ring-1 ring-inset ring-primary/15 sm:h-[440px] lg:h-[540px]">
+          <ElangoMap bots={mapBots} encounters={encounters} focusBotId={watch} accent={theme.primary} dark={theme.mapDark} onSelectBot={chooseWatch} />
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-[450] rounded-2xl" style={{ boxShadow: `inset 0 0 70px 12px ${theme.vignette}` }} />
+        </div>
+      </section>
+
+      {/* ── Now: the character you're watching, their latest real line, large & calm ── */}
+      <section className="mt-4">
+        <div className="mb-2 flex items-center gap-1.5 font-mono text-xs uppercase tracking-widest text-on-surface-variant">
+          <Icon name="record_voice_over" className="!text-sm" style={{ color: theme.accent }} /> Now
+        </div>
+        <p className="flex items-start gap-3 font-display text-xl leading-relaxed sm:text-2xl">
+          <span className="mt-1.5 h-3 w-3 shrink-0 rounded-full" style={{ background: meta(watchLine?.botId ?? watch).color }} />
+          <span>{watchLine ? lineOf(watchLine) : "The world is waking up…"}</span>
+        </p>
+        {watchState && (
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-on-surface-variant">
+            <span className="font-medium text-on-surface">{watchName}</span>
+            <span className="inline-flex items-center gap-1"><Icon name="location_on" className="!text-sm" /> {whereLabel(watchState)}</span>
+            <span className="inline-flex items-center gap-1"><Icon name={MOOD_ICON[watchState.mood] ?? "mood"} className="!text-sm" /> {watchState.mood}</span>
+            <span className="inline-flex items-center gap-1">
+              <Icon name="bolt" className="!text-sm" style={{ color: theme.secondary }} />
+              <span className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-container align-middle">
+                <span className="block h-full rounded-full" style={{ width: `${watchState.energy}%`, background: theme.secondary }} />
+              </span>
             </span>
-            <span className="text-on-surface-variant">{focusState.peril}</span>
-            <div className="ml-auto flex gap-2">
-              <button onClick={() => support("coffee")} className="flex items-center gap-1 rounded-full bg-secondary px-3 py-1.5 text-xs font-semibold text-on-secondary transition-transform active:scale-95">
-                <Icon name="local_cafe" className="!text-base" /> Coffee
-              </button>
-              <button onClick={() => support("bus")} className="flex items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-on-primary transition-transform active:scale-95">
-                <Icon name="directions_bus" className="!text-base" /> Bus
-              </button>
-            </div>
+            {watchLatest?.perceive.weather && (
+              <span className="inline-flex items-center gap-1">
+                <Icon name="device_thermostat" className="!text-sm" /> {watchLatest.perceive.weather}
+                {watchLatest.perceive.tempC != null ? `, ${Math.round(watchLatest.perceive.tempC)}°C` : ""}
+              </span>
+            )}
           </div>
         )}
+        {watchState?.quest && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm" style={{ color: theme.accent }}>
+            <Icon name="flag" className="!text-base" />
+            <span>{watchState.quest.text}</span>
+            <span className="text-on-surface-variant">(→ {watchState.quest.targetCity})</span>
+          </div>
+        )}
+      </section>
 
-        {/* Tier 1 · map hero + cast roster */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-4 lg:items-start">
-          <section className="glass-panel overflow-hidden rounded-2xl p-2.5 lg:col-span-3">
-            <div role="region" aria-label="Live map of the cast across Tamil Nadu" className="relative h-[320px] w-full overflow-hidden rounded-xl ring-1 ring-inset ring-primary/15 sm:h-[420px] lg:h-[520px]">
-              <ElangoMap bots={mapBots} encounters={encounters} focusBotId={focusBotId} accent={theme.primary} dark={theme.mapDark} onSelectBot={setFocusBotId} />
-              <div aria-hidden className="pointer-events-none absolute inset-0 z-[450] rounded-xl" style={{ boxShadow: `inset 0 0 70px 12px ${theme.vignette}` }} />
-            </div>
+      {/* everything below the hero gently recedes when you stop interacting */}
+      <div style={{ opacity: idle ? 0.45 : 1, transition: "opacity 1.4s ease" }}>
+        {/* ── A quiet strip to choose who you're watching ── */}
+        {cast.length > 1 && (
+          <section className="no-scrollbar mt-5 flex gap-2 overflow-x-auto pb-1">
+            {cast.map((s) => {
+              const m = meta(s.botId);
+              const active = watch === s.botId;
+              return (
+                <button
+                  key={s.botId}
+                  onClick={() => chooseWatch(s.botId)}
+                  aria-pressed={active}
+                  title={`${m.name} · ${whereLabel(s)} · ${s.mood}`}
+                  className={`flex shrink-0 items-center gap-2 rounded-full border py-1.5 pl-1.5 pr-3 text-sm transition-colors ${active ? "border-primary bg-primary/10" : "border-outline-variant/50 hover:border-primary/50"}`}
+                >
+                  <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full" style={{ background: m.color, color: "#0b1326" }}>
+                    <Icon name={m.icon} className="!text-base" />
+                  </span>
+                  <span className="font-medium">{m.name}</span>
+                  {s.needsHelp && <Icon name="volunteer_activism" className="!text-sm" style={{ color: theme.secondary }} />}
+                </button>
+              );
+            })}
           </section>
-
-          {/* Cast roster */}
-          <section className="rounded-2xl glass-panel p-3 lg:col-span-1">
-            <h2 className="mb-2 flex items-center justify-between font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
-              <span className="flex items-center gap-1.5"><Icon name="groups" className="!text-sm" /> Cast</span>
-              {focusBotId && (
-                <button onClick={() => setFocusBotId(null)} className="text-[10px] normal-case text-primary hover:underline">clear</button>
-              )}
-            </h2>
-            <ul className="no-scrollbar max-h-[480px] space-y-1.5 overflow-y-auto pr-1">
-              {cast.map((s) => {
-                const m = meta(s.botId);
-                const active = focusBotId === s.botId;
-                return (
-                  <li key={s.botId}>
-                    <button
-                      onClick={() => setFocusBotId(active ? null : s.botId)}
-                      className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-sm transition-colors ${active ? "border-primary bg-primary/10" : "border-outline-variant/50 hover:border-primary/50"}`}
-                    >
-                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full" style={{ background: m.color, color: "#0b1326" }}>
-                        <Icon name={m.icon} className="!text-base" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1 font-medium">
-                          {m.name}
-                          {s.needsHelp && <Icon name="warning" className="!text-sm text-red-500" />}
-                        </span>
-                        <span className="block truncate text-xs text-on-surface-variant">
-                          {whereLabel(s)} · {s.mood}
-                        </span>
-                        {relsOf(s.botId)[0] && (
-                          <span className="block truncate text-[10px] text-on-surface-variant/70">{relsOf(s.botId)[0]}</span>
-                        )}
-                      </span>
-                      <span className="font-mono text-[10px] tabular-nums text-on-surface-variant">{Math.round(s.energy)}%</span>
-                    </button>
-                  </li>
-                );
-              })}
-              {!cast.length && <li className="px-2 py-4 text-center text-xs text-on-surface-variant">waking up…</li>}
-            </ul>
-          </section>
-        </div>
-
-        {/* Tier 1.5 · focused-bot vitals */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Stat icon="badge" label="Following" value={focusName} cap />
-          <Stat icon="location_on" label="Where" value={focusState ? whereLabel(focusState) : "—"} cap />
-          <Stat icon={MOOD_ICON[focusState?.mood ?? ""] ?? "mood"} label="Mood" value={focusState?.mood ?? "—"} cap />
-          <div className="flex h-full flex-col justify-between rounded-2xl glass-panel p-3">
-            <div className="flex items-center justify-between text-xs text-on-surface-variant">
-              <span className="flex items-center gap-1"><Icon name="bolt" className="!text-sm text-secondary" /> Energy</span>
-              <span className="font-mono tabular-nums">{focusState ? Math.round(focusState.energy) : 0}%</span>
-            </div>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-container">
-              <div className="h-full rounded-full bg-secondary transition-all duration-500" style={{ width: `${focusState?.energy ?? 0}%` }} />
-            </div>
-          </div>
-          <Stat icon="device_thermostat" label="Weather" cap value={focusLatest?.perceive.weather ? `${focusLatest.perceive.weather}${focusLatest.perceive.tempC != null ? `, ${Math.round(focusLatest.perceive.tempC)}°C` : ""}` : "—"} />
-          <Stat icon="distance" label="Distance" value={`${focusState ? Math.round(focusState.totalKm) : 0} km`} />
-        </div>
-
-        {/* focused-bot quest */}
-        {focusState?.quest && (
-          <div className="glass-panel flex flex-wrap items-center gap-1.5 rounded-2xl border-violet-500/40 px-4 py-2.5 text-sm text-violet-600">
-            <Icon name="flag" className="!text-lg" />
-            <span className="font-medium">{focusName}&apos;s quest:</span>
-            <span className="text-on-surface">{focusState.quest.text}</span>
-            <span className="text-on-surface-variant">(→ {focusState.quest.targetCity})</span>
-          </div>
         )}
 
-        {me && (
-          <div className="glass-panel flex flex-wrap items-center gap-1.5 rounded-2xl border-primary/30 px-4 py-2.5 text-sm text-primary">
-            <Icon name="person" className="!text-lg" />
-            Welcome back, <span className="font-medium">{me.handle}</span>
-            <span className="text-primary/70">({me.bond})</span>
-            {me.summary && <span className="text-on-surface-variant"> — {me.summary}</span>}
-          </div>
-        )}
-
-        {/* Tier 2 · world feed + interaction */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
-          {/* World feed */}
+        {/* ── World feed + a quiet way to talk ── */}
+        <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-start">
           <section className="rounded-2xl glass-panel p-4 lg:col-span-2">
-            <h2 className="mb-3 flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
-              <Icon name="public" className="!text-sm" /> World feed{focusBotId ? ` · ${focusName}` : ""}
+            <h2 className="mb-3 flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
+              <Icon name="public" className="!text-sm" /> World feed
+              <button
+                onClick={() => setOnlyWatched((v) => !v)}
+                className={`ml-auto rounded-full px-2 py-0.5 text-[10px] normal-case tracking-normal transition-colors ${onlyWatched ? "bg-primary/15 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
+              >
+                {onlyWatched ? `only ${watchName} ✕` : `only ${watchName}`}
+              </button>
             </h2>
             <ul className="no-scrollbar max-h-[560px] space-y-2 overflow-y-auto pr-1">
               {visibleFeed.map((e) => (
                 <FeedRow key={e.seq} e={e} meta={meta} />
               ))}
+              {!visibleFeed.length && <li className="px-2 py-6 text-center text-sm italic text-on-surface-variant">The world is quiet for a moment…</li>}
             </ul>
           </section>
 
-          {/* Interaction */}
-          <div className="space-y-4 lg:col-span-1">
-            <section className="rounded-2xl glass-panel p-5">
-              <div className="mb-2 flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-on-surface-variant">
-                <Icon name="record_voice_over" className="!text-sm text-primary" /> Now
-              </div>
-              <p className="flex items-start gap-2 text-lg leading-relaxed sm:text-xl">
-                <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: meta(latest?.botId ?? "elango").color }} />
-                <span>{latest ? lineOf(latest) : "Waking up…"}</span>
-              </p>
-            </section>
-
-            <section className="rounded-2xl glass-panel p-4">
-              <form onSubmit={send} className="space-y-2">
-                <div className="flex gap-2">
-                  <input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="your name" aria-label="Your name" autoComplete="nickname" className="w-28 rounded-full border border-outline-variant bg-surface-container px-4 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none" />
-                  <select value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-label="Who to talk to" className="min-w-0 flex-1 rounded-full border border-outline-variant bg-surface-container px-3 py-2.5 text-sm text-on-surface focus:border-primary focus:outline-none">
-                    {cast.map((s) => (
-                      <option key={s.botId} value={s.botId}>to {meta(s.botId).name}</option>
-                    ))}
-                    {!cast.length && <option value="elango">to Elango</option>}
-                  </select>
-                </div>
-                <div className="flex gap-2">
-                  <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`say something to ${meta(recipient).name}…`} aria-label="Message" className="min-w-0 flex-1 rounded-full border border-outline-variant bg-surface-container px-4 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none" />
-                  <button type="submit" disabled={sending || !draft.trim()} className="flex items-center justify-center gap-1 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-on-primary transition-transform active:scale-95 disabled:opacity-40">
-                    {sending ? <Icon name="more_horiz" /> : <Icon name="send" className="!text-base" />}
+          <section className="rounded-2xl glass-panel p-4 lg:col-span-1">
+            <div className="mb-2 flex items-center gap-1.5 font-mono text-xs uppercase tracking-widest text-on-surface-variant">
+              <Icon name="forum" className="!text-sm" style={{ color: theme.accent }} /> Talk to {meta(talkTo).name}
+            </div>
+            <form onSubmit={send} className="space-y-2">
+              <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+                {editingHandle || !handle ? (
+                  <input
+                    value={handle}
+                    onChange={(e) => setHandle(e.target.value)}
+                    onBlur={() => setEditingHandle(false)}
+                    placeholder="your name"
+                    aria-label="Your name"
+                    autoComplete="nickname"
+                    className="w-32 rounded-full border border-outline-variant bg-surface-container px-3 py-1.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none"
+                  />
+                ) : (
+                  <button type="button" onClick={() => setEditingHandle(true)} className="inline-flex items-center gap-1 hover:text-on-surface">
+                    as <span className="font-medium text-on-surface">{handle}</span> <Icon name="edit" className="!text-xs" />
                   </button>
-                </div>
-              </form>
-            </section>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`say something to ${meta(talkTo).name}…`}
+                  aria-label="Message"
+                  className="min-w-0 flex-1 rounded-full border border-outline-variant bg-surface-container px-4 py-2.5 text-sm text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none"
+                />
+                <button type="submit" disabled={sending || !draft.trim()} className="flex items-center justify-center gap-1 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-on-primary transition-transform active:scale-95 disabled:opacity-40">
+                  {sending ? <Icon name="more_horiz" /> : <Icon name="send" className="!text-base" />}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
 
+        {/* ── Everything else lives behind one quiet door ── */}
+        <div className="mt-6 flex justify-center">
+          <button
+            onClick={() => setView((v) => (v === "more" ? "watch" : "more"))}
+            aria-expanded={view === "more"}
+            className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 px-4 py-2 text-sm text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
+          >
+            <Icon name={view === "more" ? "expand_less" : "expand_more"} className="!text-base" />
+            {view === "more" ? "Less" : "More — the whole cast, votes & the director"}
+          </button>
+        </div>
+
+        {view === "more" && (
+          <div className="mt-4 space-y-4">
+            {/* viewer-steered route poll (demoted from the default view) */}
             {poll && poll.candidates.length > 0 && (
               <section className="rounded-2xl glass-panel border-primary/30 p-4">
                 <div className="mb-3 flex flex-wrap items-center gap-1.5 text-sm font-medium text-primary">
                   <Icon name="how_to_vote" className="!text-lg" /> Where to after {poll.forCity}?
                 </div>
-                <div className="grid gap-2">
+                <div className="grid gap-2 sm:grid-cols-2">
                   {poll.candidates.map((c) => (
                     <button key={c.city} onClick={() => vote(c.city)} className="rounded-xl border border-outline-variant bg-surface-container/60 p-3 text-left transition-colors hover:border-primary">
                       <div className="flex items-baseline justify-between gap-1">
@@ -538,69 +667,55 @@ export default function Home() {
                 </div>
               </section>
             )}
-          </div>
-        </div>
 
-        {/* ── Director's stage: what the orchestrator is doing + the cast in detail ── */}
-        <section className="rounded-2xl glass-panel p-4">
-          <h2 className="mb-3 flex flex-wrap items-center gap-2 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
-            <Icon name="theaters" className="!text-sm text-amber-500" /> Director&apos;s stage
-            {director?.mood && (
-              <span className="rounded-full bg-amber-400/15 px-2 py-0.5 normal-case text-amber-600">
-                feeling {director.mood}
-              </span>
-            )}
-            <span className="font-normal normal-case text-on-surface-variant/70">
-              {director ? moodIntent(director.mood) : "watching the world…"}
-            </span>
-          </h2>
+            {/* the whole cast in detail */}
+            <section className="rounded-2xl glass-panel p-4">
+              <h2 className="mb-3 flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
+                <Icon name="groups" className="!text-sm" /> The cast
+              </h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {cast.map((s) => (
+                  <CharacterCard
+                    key={s.botId}
+                    s={s}
+                    m={meta(s.botId)}
+                    tick={
+                      feed.find((e) => e.botId === s.botId && e.kind === "tick" && !!e.voice) ??
+                      feed.find((e) => e.botId === s.botId && e.kind === "tick")
+                    }
+                    rels={relsOf(s.botId)}
+                    onFocus={() => chooseWatch(s.botId)}
+                    focused={watch === s.botId}
+                  />
+                ))}
+                {!cast.length && <p className="text-sm italic text-on-surface-variant">The world is waking up…</p>}
+              </div>
+            </section>
 
-          {/* what it's running right now */}
-          {scenarios.length > 0 ? (
-            <ul className="mb-4 space-y-1.5">
-              {scenarios.map((sc) => (
-                <li
-                  key={sc.key}
-                  className="flex flex-wrap items-center gap-1.5 rounded-xl border-l-4 border-amber-400/60 bg-amber-400/10 px-3 py-1.5 text-sm"
-                >
-                  <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-amber-600">
-                    {sc.kind}
-                  </span>
-                  <span className="text-on-surface">{sc.title}</span>
-                  {sc.participants.map((p) => (
-                    <Chip key={p} m={meta(p)} />
+            {/* the director, quietly noted (not a control panel) */}
+            <section className="rounded-2xl glass-panel p-4">
+              <h2 className="flex flex-wrap items-center gap-2 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">
+                <Icon name="theaters" className="!text-sm text-amber-500" /> The director
+                <span className="font-normal normal-case text-on-surface-variant/70">
+                  {director ? `the world feels ${director.mood} today — ${moodIntent(director.mood)}` : "watching the world…"}
+                </span>
+              </h2>
+              {scenarios.length > 0 && (
+                <ul className="mt-3 space-y-1.5">
+                  {scenarios.map((sc) => (
+                    <li key={sc.key} className="flex flex-wrap items-center gap-1.5 rounded-xl border-l-4 border-amber-400/60 bg-amber-400/10 px-3 py-1.5 text-sm">
+                      <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-amber-600">{sc.kind}</span>
+                      <span className="text-on-surface">{sc.title}</span>
+                      {sc.participants.map((p) => (
+                        <Chip key={p} m={meta(p)} />
+                      ))}
+                    </li>
                   ))}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mb-4 text-sm italic text-on-surface-variant">
-              No arcs running — the cast is living freely while the director mulls its next move.
-            </p>
-          )}
-
-          {/* the whole cast, in detail */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {cast.map((s) => (
-              <CharacterCard
-                key={s.botId}
-                s={s}
-                m={meta(s.botId)}
-                tick={
-                  // prefer their latest REAL spoken line; fall back to the latest tick for intent
-                  feed.find((e) => e.botId === s.botId && e.kind === "tick" && !!e.voice) ??
-                  feed.find((e) => e.botId === s.botId && e.kind === "tick")
-                }
-                rels={relsOf(s.botId)}
-                onFocus={() => setFocusBotId(focusBotId === s.botId ? null : s.botId)}
-                focused={focusBotId === s.botId}
-              />
-            ))}
-            {!cast.length && (
-              <p className="text-sm italic text-on-surface-variant">The world is waking up…</p>
-            )}
+                </ul>
+              )}
+            </section>
           </div>
-        </section>
+        )}
       </div>
     </main>
   );
@@ -696,14 +811,13 @@ function FeedRow({ e, meta }: { e: Event; meta: (id: string) => BotMeta }) {
         </div>
         <div className="mt-0.5 text-on-surface">“{e.perceive.chat.message}”</div>
         <div className={`mt-1 ${e.voice ? "text-on-surface" : "italic text-on-surface-variant"}`}>
-          ↳ {lineOf(e)}
-          {!e.voice && <Icon name="more_horiz" className="ml-1 !text-sm align-middle" />}
+          ↳ {e.voice ? e.voice.text : <PendingLine />}
         </div>
       </li>
     );
   }
 
-  // Normal tick / beat
+  // Normal tick / beat — the character's real line, plainly. No badges, no provenance.
   return (
     <li className="rounded-xl border border-outline-variant/60 bg-surface-container/40 px-3 py-2 text-sm" style={{ borderLeft: `3px solid ${m.color}` }}>
       <div className="mb-0.5 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wide text-on-surface-variant">
@@ -713,18 +827,7 @@ function FeedRow({ e, meta }: { e: Event; meta: (id: string) => BotMeta }) {
         <Stamp e={e} />
       </div>
       <span className={e.voice ? "text-on-surface" : "text-on-surface/90"}>
-        {e.world && (
-          <span className={`mr-1.5 rounded-full border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide ${BEAT_STYLE[e.world.beat] ?? "border-outline text-on-surface-variant"}`}>
-            {e.world.beat}
-          </span>
-        )}
         {e.voice ? e.voice.text : <PendingLine />}
-        {e.voice && (
-          <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle font-mono text-[10px] text-on-surface-variant/70" title={`generated by ${e.voice.model}`}>
-            <Icon name="psychology" className="!text-xs" />
-            llm
-          </span>
-        )}
       </span>
     </li>
   );
@@ -776,7 +879,7 @@ function CharacterCard({
         <span className="min-w-0">
           <span className="flex items-center gap-1 font-display font-semibold leading-tight">
             {m.name}
-            {s.needsHelp && <Icon name="warning" className="!text-sm text-red-500" />}
+            {s.needsHelp && <Icon name="volunteer_activism" className="!text-sm" style={{ color: "var(--color-secondary)" }} />}
           </span>
           <span className="block text-xs capitalize text-on-surface-variant">{m.archetype}</span>
         </span>
@@ -819,16 +922,5 @@ function CharacterCard({
 
       {line && <div className="text-sm leading-snug text-on-surface/90">“{line}”</div>}
     </button>
-  );
-}
-
-function Stat({ icon, label, value, cap = false }: { icon: string; label: string; value: string; cap?: boolean }) {
-  return (
-    <div className="flex h-full flex-col rounded-2xl glass-panel p-3">
-      <div className="flex items-center gap-1 text-xs text-on-surface-variant">
-        <Icon name={icon} className="!text-sm" /> {label}
-      </div>
-      <div className={`mt-0.5 font-display text-lg font-semibold tabular-nums ${cap ? "capitalize" : ""}`}>{value}</div>
-    </div>
   );
 }
