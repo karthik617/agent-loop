@@ -105,6 +105,24 @@ function lineOf(e: Event): string {
   return e.voice?.text || e.act.storyTemplate;
 }
 
+/** A calm, deterministic one-liner about where a character is right now — surfaced
+ *  when the feed has gone quiet, so silence reads as peace rather than a frozen page
+ *  (Phase 20). Built only from data already in the event; never a model call. */
+function ambientLine(state: State | null, e: Event | null): string | null {
+  const pod = e?.perceive.partOfDay;
+  const head = pod ? pod[0].toUpperCase() + pod.slice(1) : "Somewhere";
+  const weather = e?.perceive.weather;
+  let where: string;
+  if (state?.lifeState === "TRAVELING" && state.toCity && state.toCity !== state.city) {
+    where = `on the way to ${state.toCity}`;
+  } else {
+    const city = state?.city ?? e?.perceive.city;
+    if (!city) return null;
+    where = `in ${city}`;
+  }
+  return `${head} ${where}${weather ? ` — ${weather}, and quiet.` : " — quiet for now."}`;
+}
+
 /** Whether an event carries a real, model-spoken line (a single voiced line or a
  *  two-voice exchange). The "watch" centre and the cold-load focus lead with these
  *  so the screen never opens on a canned template or a stalled "writing…" cue. */
@@ -210,6 +228,7 @@ export default function Home() {
   const [digest, setDigest] = useState<string | null>(null);
   const digestDone = useRef(false);
   const [idle, setIdle] = useState(false);
+  const [nowTs, setNowTs] = useState(0); // a slow clock so silence can surface an ambient line
 
   const [handle, setHandle] = useState<string>(() =>
     typeof window !== "undefined" ? localStorage.getItem("elango_handle") || "" : "",
@@ -256,6 +275,11 @@ export default function Home() {
       clearTimeout(t);
       evs.forEach((e) => window.removeEventListener(e, wake));
     };
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowTs(Date.now()), 15000);
+    return () => clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -335,6 +359,10 @@ export default function Home() {
   // the focused character's most recent *real* line for the big "Now" panel
   const watchLine = realMoments.find((e) => e.botId === watch) ?? realMoments[0] ?? latest ?? null;
   const watchLatest = latestOf(watch) ?? watchLine ?? latest;
+  // when nothing new has landed for a while, the world hasn't frozen — it's resting.
+  const lastTs = latest ? new Date(latest.ts).getTime() : 0;
+  const quiet = nowTs > 0 && lastTs > 0 && nowTs - lastTs > 75_000;
+  const ambient = ambientLine(watchState, watchLatest ?? null);
 
   const mapBots: BotMarker[] = useMemo(
     () =>
@@ -432,11 +460,11 @@ export default function Home() {
           "--color-outline-variant": theme.outlineVariant,
           "--c-glass-bg": theme.glassBg,
           "--c-glass-border": theme.glassBorder,
-          transition: "color 1.5s ease",
+          transition: "color 3s ease",
         } as React.CSSProperties
       }
     >
-      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: "background 1.5s ease" }} />
+      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: "background 3s ease" }} />
 
       {/* ── Header: just the world's name + its clock. Nothing to monitor. ── */}
       <header className="mb-6 flex items-center justify-between gap-3">
@@ -546,6 +574,11 @@ export default function Home() {
             <span>{watchState.quest.text}</span>
             <span className="text-on-surface-variant">(→ {watchState.quest.targetCity})</span>
           </div>
+        )}
+        {quiet && ambient && (
+          <p className="mt-2 flex items-center gap-1.5 text-sm italic text-on-surface-variant/80">
+            <Icon name="spa" className="!text-sm" /> {ambient}
+          </p>
         )}
       </section>
 

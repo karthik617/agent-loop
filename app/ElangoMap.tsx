@@ -1,9 +1,57 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Marker, Tooltip, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+
+/** Ease each bot's marker smoothly toward its latest reported position, so the cast
+ *  *glides* across the map between ticks instead of teleporting. A fish tank is calm
+ *  because the fish move smoothly — this is the only ambient motion that earns its
+ *  keep (Phase 20). Honours prefers-reduced-motion by snapping instantly. */
+function useGlide(targets: BotMarker[]): BotMarker[] {
+  const [disp, setDisp] = useState<BotMarker[]>(targets);
+  // last drawn position per bot, preserved across effect runs so a mid-glide target
+  // change keeps easing from where the marker currently is (no snap).
+  const posRef = useRef<Map<string, { lat: number; lon: number }>>(new Map());
+
+  useEffect(() => {
+    const reduce =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    let raf = 0;
+    const step = () => {
+      let moving = false;
+      const next = targets.map((t) => {
+        const cur = posRef.current.get(t.botId) ?? { lat: t.lat, lon: t.lon };
+        let lat = t.lat;
+        let lon = t.lon;
+        if (!reduce) {
+          const k = 0.14; // easing — reaches the target in ~0.5s, smoothly
+          lat = cur.lat + (t.lat - cur.lat) * k;
+          lon = cur.lon + (t.lon - cur.lon) * k;
+          if (Math.abs(t.lat - lat) > 1e-5 || Math.abs(t.lon - lon) > 1e-5) moving = true;
+          else {
+            lat = t.lat;
+            lon = t.lon;
+          }
+        }
+        posRef.current.set(t.botId, { lat, lon });
+        return { ...t, lat, lon };
+      });
+      const ids = new Set(targets.map((t) => t.botId));
+      for (const id of [...posRef.current.keys()]) if (!ids.has(id)) posRef.current.delete(id);
+      setDisp(next);
+      raf = moving ? requestAnimationFrame(step) : 0;
+    };
+    raf = requestAnimationFrame(step);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [targets]);
+
+  return disp;
+}
 
 /** The map's camera — a single source of truth. When a character is focused it
  *  zooms in to them (and follows if they move); otherwise it frames the whole
@@ -78,6 +126,7 @@ export default function ElangoMap({
   onSelectBot?: (botId: string | null) => void;
 }) {
   const [route, setRoute] = useState<RouteData>({ cities: [], legs: [] });
+  const glided = useGlide(bots); // markers glide smoothly; framing/icons still key off `bots`
 
   useEffect(() => {
     const load = () =>
@@ -191,8 +240,8 @@ export default function ElangoMap({
         </Marker>
       ))}
 
-      {/* the cast */}
-      {bots.map((b) => {
+      {/* the cast — positions glided, identity/colour from the live props */}
+      {glided.map((b) => {
         return (
           <Marker
             key={b.botId}
