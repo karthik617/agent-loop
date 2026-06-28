@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { themeFor } from "@/lib/theme";
 import type { BotMarker, EncounterPin } from "./ElangoMap";
 
@@ -605,6 +606,14 @@ export default function Home() {
             <Icon name="spa" className="!text-sm" /> {ambient}
           </p>
         )}
+        {watchState && (
+          <Link
+            href={`/chronicle/${watch}`}
+            className="mt-3 inline-flex items-center gap-1 text-sm text-on-surface-variant transition-colors hover:text-primary"
+          >
+            <Icon name="auto_stories" className="!text-sm" /> read {watchName}&apos;s story
+          </Link>
+        )}
       </section>
 
       {/* everything below the hero gently recedes when you stop interacting */}
@@ -733,18 +742,25 @@ export default function Home() {
               </h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {cast.map((s) => (
-                  <CharacterCard
-                    key={s.botId}
-                    s={s}
-                    m={meta(s.botId)}
-                    tick={
-                      feed.find((e) => e.botId === s.botId && e.kind === "tick" && !!e.voice) ??
-                      feed.find((e) => e.botId === s.botId && e.kind === "tick")
-                    }
-                    rels={relsOf(s.botId)}
-                    onFocus={() => chooseWatch(s.botId)}
-                    focused={watch === s.botId}
-                  />
+                  <div key={s.botId} className="flex flex-col gap-1">
+                    <CharacterCard
+                      s={s}
+                      m={meta(s.botId)}
+                      tick={
+                        feed.find((e) => e.botId === s.botId && e.kind === "tick" && !!e.voice) ??
+                        feed.find((e) => e.botId === s.botId && e.kind === "tick")
+                      }
+                      rels={relsOf(s.botId)}
+                      onFocus={() => chooseWatch(s.botId)}
+                      focused={watch === s.botId}
+                    />
+                    <Link
+                      href={`/chronicle/${s.botId}`}
+                      className="self-end text-[11px] text-on-surface-variant transition-colors hover:text-primary"
+                    >
+                      read their story →
+                    </Link>
+                  </div>
                 ))}
                 {!cast.length && <p className="text-sm italic text-on-surface-variant">The world is waking up…</p>}
               </div>
