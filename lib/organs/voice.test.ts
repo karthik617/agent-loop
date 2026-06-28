@@ -19,6 +19,9 @@ const result: TickResult = {
   },
   decide: { mood: "delighted", intent: "arriving", route: ["voice"], spend: 0 },
   act: { movedKm: 12, energy: 80, wallet: 0, storyTemplate: "Reached Madurai!" },
+  consumed: { energy: 0, rideKm: 0 },
+  arrived: true,
+  appliedDecision: false,
   next: {} as TickResult["next"],
 };
 

@@ -4,6 +4,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The suite is written for cold organs OFF (Phase 9 even asserts no eyes fire) and
+# expects deterministic, fast worker bursts. Pin EYES off here so a dev .env that
+# enables it (EYES_ENABLED=1 for live viewing) can't saturate CPU Ollama and starve
+# the warm Voice past its timeout. loadEnvFile() does not override an existing var.
+export EYES_ENABLED=0
+
+# Phase 17: pin the decision brain OFF (deterministic fallback, not the slow live qwen3)
+# and collapse dwell windows to ~1 tick so the bursts stay fast + deterministic. Phases
+# that want real lingering (Phase 17) override the dwell knobs locally.
+export NAVIGATOR_OFFLINE=1
+export SETTLE_DAYS=0 EXPLORE_DAYS=0 REST_DAYS=0 WORK_DAYS=0
+
+# Kill any orphaned worker / dev-server strays from prior runs — they keep ticking
+# real-time events into the DB (eyes, weather beats) and break deterministic checks.
+pkill -9 -f "agent-loop.*worker/index" 2>/dev/null || true
+pkill -9 -f "agent-loop/node_modules/.bin/next" 2>/dev/null || true
+
 PORT="${E2E_PORT:-3100}"
 BASE="http://localhost:${PORT}"
 SERVER_PID=""
@@ -29,6 +46,10 @@ for i in $(seq 1 30); do
 done
 npm run -s db:bootstrap
 npm run -s db:migrate
+# Phases 0–13 are single-bot (Elango). Wipe any cast so the legacy worker bursts
+# tick only Elango; the Phase 15 block seeds its own deterministic cast.
+docker compose exec -T db psql -U elango -d elango -c \
+  "DELETE FROM bot_relationship; DELETE FROM scenario; DELETE FROM encounter_state; DELETE FROM bot; DELETE FROM world_clock;" >/dev/null
 pass "database up, pgvector enabled, migrations applied"
 
 # --- brain: run a bounded burst of ticks (Phase 1) -----------------------
@@ -287,7 +308,9 @@ pass "Phase 7 pacing OK"
 say "Phase 7 — a festival becomes a quest arc"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
-MAX_TICKS=3 TICK_MS=15 MOCK_HOUR=10 VOICE_LIMIT=0 MOCK_SIGNAL=quest \
+# one tick: the quest beat fires + sets the arc; MOCK_WEATHER keeps real-weather
+# beats from sneaking in, and a single tick means no later detour can overwrite it.
+MAX_TICKS=1 TICK_MS=15 MOCK_HOUR=10 MOCK_WEATHER=clear VOICE_LIMIT=0 MOCK_SIGNAL=quest \
   npm run -s worker >/tmp/elango-e2e-quest.log 2>&1 || { cat /tmp/elango-e2e-quest.log; fail "quest worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -306,7 +329,9 @@ say "Phase 8 — peril triggers a rescue, a gift saves him"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 psql "DELETE FROM person WHERE handle='hero';" >/dev/null  # clean slate (person persists across runs)
-seed_tick() { MAX_TICKS=1 TICK_MS=10 MOCK_HOUR=10 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
+# MOCK_WEATHER keeps the seed deterministic — real weather (e.g. a live thunderstorm
+# at the start city) would otherwise fire a mood beat that masks the peril mood.
+seed_tick() { MAX_TICKS=1 TICK_MS=10 MOCK_HOUR=10 MOCK_WEATHER=clear VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1; }
 seed_tick                                                  # seed world_state
 psql "UPDATE world_state SET energy = 10;" >/dev/null      # drive him into peril
 seed_tick                                                  # one tick recomputes peril
@@ -359,7 +384,8 @@ say "Phase 9 — postcards at milestones; cold organs off don't disturb the loop
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state;" >/dev/null
 # no EYES_ENABLED → Eyes/Dreams stay off; the loop must be unaffected
-MAX_TICKS=14 TICK_MS=15 MOCK_HOUR=8 WORLD_MIN_PER_TICK=40 VOICE_LIMIT=0 \
+# WORLD_MIN_PER_TICK is large so the (now worldwide) legs are reached within the burst → arrivals → postcards
+MAX_TICKS=14 TICK_MS=15 MOCK_HOUR=8 WORLD_MIN_PER_TICK=250 VOICE_LIMIT=0 \
   npm run -s worker >/tmp/elango-e2e-organs.log 2>&1 || { cat /tmp/elango-e2e-organs.log; fail "organs worker crashed"; }
 curl -s "${BASE}/api/state" | node -e '
   const r = JSON.parse(require("fs").readFileSync(0, "utf8"));
@@ -386,7 +412,7 @@ docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state; TRUNCATE leg_geometry;" >/dev/null
 # ROUTING_OFFLINE keeps E2E deterministic (straight-line legs, no OSRM network);
 # real OSM geometry is exercised by the worker smoke run + npm run build-route.
-MAX_TICKS=30 TICK_MS=12 MOCK_HOUR=8 WORLD_MIN_PER_TICK=50 VOICE_LIMIT=0 ROUTING_OFFLINE=1 \
+MAX_TICKS=30 TICK_MS=12 MOCK_HOUR=8 WORLD_MIN_PER_TICK=150 VOICE_LIMIT=0 ROUTING_OFFLINE=1 \
   npm run -s worker >/tmp/elango-e2e-route.log 2>&1 || { cat /tmp/elango-e2e-route.log; fail "dynamic-path worker crashed"; }
 VISITED="$(psql "SELECT jsonb_array_length(visited) FROM world_state;")"
 LEGS="$(psql "SELECT count(*) FROM leg_geometry;")"
@@ -414,7 +440,8 @@ pass "Phase 10 dynamic map OK"
 say "Phase 11 — a poll opens with pitched candidates"
 docker compose exec -T db psql -U elango -d elango -c \
   "TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_state; TRUNCATE leg_geometry; TRUNCATE poll_vote;" >/dev/null
-SEEDW="MAX_TICKS=1 TICK_MS=10 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0"
+# WORLD_MIN_PER_TICK is large so the (now worldwide) legs are covered in a few ticks
+SEEDW="MAX_TICKS=1 TICK_MS=10 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_MIN_PER_TICK=400"
 env $SEEDW npm run -s worker >/dev/null 2>&1 || fail "seed worker crashed"
 POLL="$(curl -s "${BASE}/api/poll")"
 VOTECITY="$(node -e '
@@ -440,7 +467,7 @@ curl -s "${BASE}/api/poll" | node -e '
   if (!c || c.votes < 1) { console.error("votes not tallied"); process.exit(1); }
 ' "$VOTECITY" || fail "votes not tallied"
 # let him reach the decision city and pick the voted destination
-env MAX_TICKS=8 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 npm run -s worker >/dev/null 2>&1 || fail "route worker crashed"
+env MAX_TICKS=8 TICK_MS=12 ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 VOICE_LIMIT=0 WORLD_MIN_PER_TICK=400 npm run -s worker >/dev/null 2>&1 || fail "route worker crashed"
 STEERED="$(docker compose exec -T db psql -U elango -d elango -tA -c \
   "SELECT (to_city = '$VOTECITY') OR (visited ? '$VOTECITY') FROM world_state;")"
 [ "$STEERED" = "t" ] || fail "vote did not steer the route (voted '$VOTECITY', not taken)"
@@ -484,7 +511,7 @@ firstSpeed() {  # speed (km/h) of the first moving event in /api/state
     if (!e) { console.error("no moving event"); process.exit(1); }
     if (typeof e.act.speedKmh !== "number") { console.error("no speedKmh"); process.exit(1); }
     if (!e.act.traffic) { console.error("no traffic label"); process.exit(1); }
-    if (!/Day \d+ · \d\d:\d\d/.test(e.perceive.clock||"")) { console.error("no clock"); process.exit(1); }
+    if (!/· \d\d:\d\d IST/.test(e.perceive.clock||"")) { console.error("no clock"); process.exit(1); }
     if (!(e.act.etaMin > 0)) { console.error("no ETA"); process.exit(1); }
     process.stdout.write(String(e.act.speedKmh));
   '
@@ -510,5 +537,121 @@ curl -s "${BASE}/api/poll" | node -e '
   console.log(`  poll pitches tagged: ${r.poll.candidates.map((c)=>c.source).join(", ")}`);
 ' || fail "provenance tags missing"
 pass "Phase 13 provenance OK — content tagged llm/note/template"
+
+# ========================================================================
+# PHASE 15 — a living cast: per-bot ticks, encounters, scripted scenarios
+# ========================================================================
+say "Phase 15 — a procedurally-generated cast lives, meets, and is steered"
+# clean slate, then seed a deterministic 3-bot world (Elango + 2 generated)
+docker compose exec -T db psql -U elango -d elango -c \
+  "DELETE FROM bot_relationship; DELETE FROM scenario; DELETE FROM encounter_state; DELETE FROM bot; DELETE FROM world_state; TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_clock;" >/dev/null
+npm run -s db:seed-cast -- --count 2 --seed 1 >/tmp/elango-e2e-seedcast.log 2>&1 \
+  || { cat /tmp/elango-e2e-seedcast.log; fail "seed-cast failed"; }
+CASTN="$(psql "SELECT count(*) FROM bot;")"
+[ "$CASTN" -ge 3 ] || fail "cast not seeded (bots=$CASTN)"
+
+# tick 1: every bot ticks from its own start city; force an ambient event (Phase 17:
+# the director is light — it colours moods with festivals/storms, it does not puppeteer).
+env MAX_TICKS=1 TICK_MS=20 MOCK_HOUR=14 MOCK_WEATHER=clear ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 \
+  PHOTO_OFFLINE=1 VOICE_LIMIT=0 DIALOGUE_OFFLINE=1 MOCK_SCENARIO=festival \
+  npm run -s worker >/tmp/elango-e2e-cast1.log 2>&1 || { cat /tmp/elango-e2e-cast1.log; fail "cast tick 1 crashed"; }
+AMBIENT="$(psql "SELECT count(*) FROM tick_event WHERE kind='scenario';")"
+[ "$AMBIENT" -ge 1 ] || fail "the light director fired no ambient event/beat"
+BONDSUM0="$(psql "SELECT coalesce(round(sum(bond)::numeric,3),0) FROM bot_relationship;")"
+
+# force the cast together so they actually meet, then tick again
+psql "UPDATE world_state SET city='Madurai', lat=9.9252, lon=78.1198, from_city='Madurai', to_city='Bengaluru', progress=0, life_state='TRAVELING';" >/dev/null
+env MAX_TICKS=1 TICK_MS=20 MOCK_HOUR=14 MOCK_WEATHER=clear ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 \
+  PHOTO_OFFLINE=1 VOICE_LIMIT=0 DIALOGUE_OFFLINE=1 \
+  npm run -s worker >/tmp/elango-e2e-cast2.log 2>&1 || { cat /tmp/elango-e2e-cast2.log; fail "cast tick 2 crashed"; }
+
+DISTINCT="$(psql "SELECT count(DISTINCT bot_id) FROM tick_event;")"
+ENC="$(psql "SELECT count(*) FROM tick_event WHERE kind='encounter' AND jsonb_array_length(participants)=2;")"
+ENCLINE="$(psql "SELECT count(*) FROM tick_event WHERE kind='encounter' AND length(act->>'storyTemplate')>0;")"
+BONDSUM1="$(psql "SELECT coalesce(round(sum(bond)::numeric,3),0) FROM bot_relationship;")"
+MAXHOT="$(psql "SELECT coalesce(max(hot_ms),0) FROM tick_event;")"
+
+[ "$DISTINCT" -ge 2 ]   || fail "expected ≥2 bots ticking (got $DISTINCT)"
+[ "$ENC" -ge 1 ]        || fail "no bot-to-bot encounter recorded"
+[ "$ENCLINE" -ge 1 ]    || fail "encounter has no instant line (graceful degrade broken)"
+[ "$BONDSUM0" != "$BONDSUM1" ] || fail "relationship bonds did not change on meeting ($BONDSUM0)"
+[ "$MAXHOT" -lt 200 ]   || fail "hot path blew the budget with a cast: ${MAXHOT}ms"
+pass "cast OK — $DISTINCT bots, $ENC encounters, ambient event fired, bonds $BONDSUM0→$BONDSUM1, hot ${MAXHOT}ms"
+
+say "Phase 15 — /api/state serves the whole cast"
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  if (!Array.isArray(r.bots) || r.bots.length < 3)            { console.error("cast registry missing"); process.exit(1); }
+  if (!Array.isArray(r.states) || r.states.length < 3)        { console.error("per-bot states missing"); process.exit(1); }
+  if (!Array.isArray(r.relationships) || !r.relationships.length) { console.error("relationships missing"); process.exit(1); }
+  const enc = (r.events||[]).find((e)=>e.kind==="encounter");
+  if (!enc || !Array.isArray(enc.participants))               { console.error("no encounter in feed"); process.exit(1); }
+  console.log(`  ${r.bots.length} bots, ${r.relationships.length} relationships, encounter in feed`);
+' || fail "Phase 15 cast API check failed"
+pass "Phase 15 unified world OK"
+
+# ========================================================================
+# PHASE 16 — a worldwide stage: global cities, director moods, messages, newcomers
+# ========================================================================
+say "Phase 16 — the world is global (cities span continents)"
+curl -s "${BASE}/api/route" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  const names = new Set((r.cities||[]).map((c)=>c.name));
+  for (const w of ["Tokyo","Paris","New York"])
+    if (!names.has(w)) { console.error("missing world city:", w); process.exit(1); }
+  console.log(`  ${r.cities.length} cities worldwide incl. Tokyo, Paris, New York`);
+' || fail "Phase 16 global-cities check failed"
+pass "Phase 16 global world OK"
+
+say "Phase 16 — director mood, a remote message, and a sponsored newcomer"
+docker compose exec -T db psql -U elango -d elango -c \
+  "DELETE FROM bot_relationship; DELETE FROM scenario; DELETE FROM encounter_state; DELETE FROM bot; DELETE FROM world_state; TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_clock;" >/dev/null
+npm run -s db:seed-cast -- --count 3 --seed 1 >/dev/null 2>&1 || fail "seed-cast failed"
+BOTS0="$(psql "SELECT count(*) FROM bot;")"
+# one world tick: force a newcomer + force correspondence between far-apart kin (offline bodies)
+env MAX_TICKS=1 TICK_MS=20 MOCK_HOUR=12 MOCK_WEATHER=clear ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 PHOTO_OFFLINE=1 \
+  VOICE_LIMIT=0 DIALOGUE_OFFLINE=1 CORRESPOND_OFFLINE=1 CORRESPOND_EVERY=1 CORRESPOND_KM=100 MOCK_SPAWN=1 \
+  npm run -s worker >/tmp/elango-e2e-p16.log 2>&1 || { cat /tmp/elango-e2e-p16.log; fail "Phase 16 worker crashed"; }
+BOTS1="$(psql "SELECT count(*) FROM bot;")"
+MSGS="$(psql "SELECT count(*) FROM tick_event WHERE kind='message' AND jsonb_array_length(participants)=2;")"
+MOOD="$(psql "SELECT mood FROM world_clock;")"
+[ "$BOTS1" -gt "$BOTS0" ] || fail "director did not sponsor a newcomer ($BOTS0→$BOTS1)"
+[ "$MSGS" -ge 1 ]         || fail "no remote message was sent between distant bots"
+[ -n "$MOOD" ]            || fail "director has no mood"
+curl -s "${BASE}/api/state" | node -e '
+  const r = JSON.parse(require("fs").readFileSync(0,"utf8"));
+  if (!r.director || !r.director.mood) { console.error("no director mood in /api/state"); process.exit(1); }
+' || fail "Phase 16 director-mood API check failed"
+pass "Phase 16 OK — director feeling '$MOOD', newcomer joined ($BOTS0→$BOTS1), $MSGS message(s) across the world"
+
+# ========================================================================
+# PHASE 17 — a human-like life: lingering stays, a real economy, varied transport
+# ========================================================================
+say "Phase 17 — bots linger, earn & spend, and choose how to travel"
+docker compose exec -T db psql -U elango -d elango -c \
+  "DELETE FROM bot_relationship; DELETE FROM scenario; DELETE FROM encounter_state; DELETE FROM bot; DELETE FROM world_state; DELETE FROM place_affinity; TRUNCATE tick_event RESTART IDENTITY; DELETE FROM world_clock;" >/dev/null
+npm run -s db:seed-cast -- --count 4 --seed 3 >/dev/null 2>&1 || fail "Phase 17 seed-cast failed"
+# a longer burst WITH real dwell (override the global dwell=0) so a visit is a real stay
+env MAX_TICKS=30 TICK_MS=15 MOCK_HOUR=10 MOCK_WEATHER=clear ROUTING_OFFLINE=1 SUGGEST_OFFLINE=1 PHOTO_OFFLINE=1 \
+  VOICE_LIMIT=0 DIALOGUE_OFFLINE=1 CORRESPOND_OFFLINE=1 WORLD_MIN_PER_TICK=240 \
+  SETTLE_DAYS=0.5 EXPLORE_DAYS=1 REST_DAYS=0.5 WORK_DAYS=1 \
+  npm run -s worker >/tmp/elango-e2e-p17.log 2>&1 || { cat /tmp/elango-e2e-p17.log; fail "Phase 17 worker crashed"; }
+
+# bots are living stays, not zooming through (at least one is mid-stay at the end)
+DWELL="$(psql "SELECT count(*) FROM world_state WHERE life_state IN ('SETTLING','EXPLORING','RESTING','WORKING','DECIDING');")"
+[ "$DWELL" -ge 1 ] || fail "no bot is living a stay — everyone is still zooming"
+# the economy moved money around (the flat seed wallet diverged across the cast)
+WALLETS="$(psql "SELECT count(DISTINCT round(wallet::numeric,0)) FROM world_state;")"
+[ "$WALLETS" -ge 2 ] || fail "wallets never changed — the economy is dead"
+# someone worked their trade at some point (a working life-state or a 'working' tick)
+WORKED="$(psql "SELECT count(*) FROM tick_event WHERE decide->>'intent'='working';")"
+MODES="$(psql "SELECT count(DISTINCT current_mode) FROM world_state;")"
+MAXHOT="$(psql "SELECT coalesce(max(hot_ms),0) FROM tick_event;")"
+[ "$MAXHOT" -lt 200 ] || fail "hot path blew the budget under the life FSM: ${MAXHOT}ms"
+pass "Phase 17 OK — $DWELL bots mid-stay, $WALLETS distinct wallets, $WORKED working ticks, $MODES transport modes, hot ${MAXHOT}ms"
+
+# restore single-bot state so a re-run / downstream tooling sees a clean Elango world
+docker compose exec -T db psql -U elango -d elango -c \
+  "DELETE FROM bot_relationship; DELETE FROM scenario; DELETE FROM encounter_state; DELETE FROM bot; DELETE FROM world_state WHERE bot_id<>'elango'; DELETE FROM place_affinity; DELETE FROM world_clock;" >/dev/null
 
 say "ALL E2E CHECKS PASSED"

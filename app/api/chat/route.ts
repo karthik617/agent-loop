@@ -1,6 +1,6 @@
 import { NextResponse, after } from "next/server";
 import { ensureSession, sanitizeHandle } from "@/lib/identity";
-import { appendChat, attachVoice, currentState } from "@/lib/brain/store";
+import { appendChat, attachVoice, currentState, DEFAULT_BOT } from "@/lib/brain/store";
 import { replyToChat } from "@/lib/organs/voice";
 import { recall } from "@/lib/memory/recall";
 import { recordChat } from "@/lib/people/people";
@@ -14,11 +14,18 @@ export const dynamic = "force-dynamic";
  * a voice organ result — so it streams late into the shared feed for everyone.
  */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { text?: string; handle?: string };
+  const body = (await req.json().catch(() => ({}))) as {
+    text?: string;
+    handle?: string;
+    bot?: string;
+  };
   const message = (body.text ?? "").trim().slice(0, 500);
   if (!message) {
     return NextResponse.json({ error: "empty message" }, { status: 400 });
   }
+
+  // which bot is the viewer addressing? query ?bot wins, then body, else the anchor.
+  const botId = new URL(req.url).searchParams.get("bot") ?? body.bot ?? DEFAULT_BOT;
 
   const sessionId = await ensureSession();
   const handle = sanitizeHandle(body.handle);
@@ -28,8 +35,8 @@ export async function POST(req: Request) {
 
   // recall relevant facts so the reply is grounded in real shared history
   const memory = (await recall(message, 4)).map((f) => f.text);
-  const event = await appendChat({ sessionId, handle, message }, memory);
-  const state = await currentState();
+  const event = await appendChat(botId, { sessionId, handle, message }, memory);
+  const state = await currentState(botId);
 
   after(async () => {
     const voice = await replyToChat({

@@ -1,10 +1,16 @@
 import {
   currentState,
+  allStates,
   recentEvents,
   eventsSince,
   amendmentsSince,
   latestAmendmentAt,
 } from "@/lib/brain/store";
+import { listBots, listRelationships, getWorldClock, listActiveScenarios } from "@/lib/world/store";
+
+type ScenarioRow = Awaited<ReturnType<typeof listActiveScenarios>>[number];
+const trimScenarios = (rows: ScenarioRow[]) =>
+  rows.map((s) => ({ key: s.key, kind: s.kind, participants: s.participants, targetCity: s.targetCity, title: s.payload?.title ?? "" }));
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,14 +33,19 @@ export async function GET(req: Request) {
         controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
       };
 
-      const [state, events, lastAmend] = await Promise.all([
+      const [state, states, bots, relationships, events, clock, scenarios, lastAmend] = await Promise.all([
         currentState(),
-        recentEvents(30),
+        allStates(),
+        listBots(),
+        listRelationships(),
+        recentEvents(80),
+        getWorldClock(),
+        listActiveScenarios(),
         latestAmendmentAt(),
       ]);
       cursor = events.at(-1)?.seq ?? 0;
       amendCursor = lastAmend ?? new Date(0);
-      send("snapshot", { state, events });
+      send("snapshot", { state, states, bots, relationships, events, director: { mood: clock.mood }, scenarios: trimScenarios(scenarios) });
 
       const tick = async () => {
         if (closed) return;
@@ -47,9 +58,14 @@ export async function GET(req: Request) {
           if (amended.length) amendCursor = amended.at(-1)!.amendedAt ?? amendCursor;
 
           if (fresh.length || amended.length) {
-            const state = await currentState();
+            const [state, states, clock, scenarios] = await Promise.all([
+              currentState(),
+              allStates(),
+              getWorldClock(),
+              listActiveScenarios(),
+            ]);
             // amendments re-send full rows so the client merges late organ results by seq
-            send("update", { state, events: fresh, amendments: amended });
+            send("update", { state, states, events: fresh, amendments: amended, director: { mood: clock.mood }, scenarios: trimScenarios(scenarios) });
           } else {
             send("heartbeat", { t: cursor });
           }

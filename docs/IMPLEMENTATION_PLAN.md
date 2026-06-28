@@ -22,9 +22,10 @@ limitation to fight — it maps onto the specs' own rule that *degradation is pe
 Embeddings: `nomic-embed-text` + **pgvector**. Future GPU box upgrades cold organs with no loop change.
 
 ### Decided
-- **Voice model**: pull **both** `llama3.2:3b` (default) and `qwen2.5:7b`; A/B during Phase 3.
-- **Cold organs**: attempt small CPU models (`moondream` for eyes, tiny image model for hands) behind a
-  pluggable interface with SVG/map fallback; built in Phase 9.
+- **Voice model**: `llama3.2:3b` voices every character. (Phase 17: `qwen3:4b` added as a separate
+  *decision* brain for human-like life choices; the earlier `qwen2.5:7b` A/B was dropped.)
+- **Cold organs**: a pluggable interface with SVG/map fallback (Phase 9). The `moondream` VLM was
+  attempted for Eyes but removed as unused on CPU; the organ stays off and degrades gracefully.
 
 ## Environment (verified)
 16 cores · 30 GB RAM · Ollama 0.30.9 (:11434) · Postgres 16 · Node 24 · Docker.
@@ -48,7 +49,7 @@ Embeddings: `nomic-embed-text` + **pgvector**. Future GPU box upgrades cold orga
 
 ## Phase 0 — Foundation & infra ✅
 Next.js+TS app, Postgres+pgvector (Docker compose), Drizzle wired, Ollama client lib, env config,
-`/api/health`. Models pulled: `llama3.2:3b`, `qwen2.5:7b`, `nomic-embed-text`.
+`/api/health`. Models pulled: `llama3.2:3b`, `nomic-embed-text`, `qwen3:4b` (decision brain, Phase 17).
 **E2E:** `/api/health` returns `{ok:true}` with DB+pgvector+Ollama+required models — **passing**.
 
 ## Phase 1 — Core loop (hot tier only — the liveness illusion) ✅

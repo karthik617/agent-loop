@@ -96,7 +96,8 @@ body {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background-color: var(--color-primary);
+  /* per-bot colour (Phase 15) falls back to the global time/weather accent */
+  background-color: var(--bot-color, var(--color-primary));
   opacity: 0.35;
   animation: pulse-ring 2.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
 }
@@ -105,16 +106,16 @@ body {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  /* glossy highlight over the live time/weather accent */
+  /* glossy highlight over the per-bot colour (or the live accent) */
   background:
     radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.55), transparent 52%),
-    var(--color-primary);
+    var(--bot-color, var(--color-primary));
   display: flex;
   align-items: center;
   justify-content: center;
   box-shadow:
     0 0 0 3px rgba(11, 19, 38, 0.9),
-    0 0 16px 3px color-mix(in srgb, var(--color-primary) 60%, transparent),
+    0 0 16px 3px color-mix(in srgb, var(--bot-color, var(--color-primary)) 60%, transparent),
     0 4px 8px rgba(0, 0, 0, 0.45);
   animation: bot-bob 3s ease-in-out infinite;
 }

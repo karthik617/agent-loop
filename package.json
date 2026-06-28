@@ -13,6 +13,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.mts",
     "db:setup": "npm run db:bootstrap && npm run db:migrate",
+    "db:seed-cast": "tsx --env-file-if-exists=.env scripts/seed-cast.mts",
     "worker": "tsx --env-file-if-exists=.env worker/index.ts",
     "sleep": "tsx --env-file-if-exists=.env scripts/sleep.mts",
     "test": "vitest run",

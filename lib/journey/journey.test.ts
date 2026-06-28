@@ -30,11 +30,11 @@ describe("chooseNextDestination", () => {
 
   it("lets the audience vote override quest and proximity (Phase 11)", () => {
     const next = chooseNextDestination("Chennai", {
-      votedTarget: "Rameswaram",
+      votedTarget: "Tokyo",
       questTarget: "Madurai", // a quest is active…
       visited: [],
     });
-    expect(next).toBe("Rameswaram"); // …but the vote wins
+    expect(next).toBe("Tokyo"); // …but the vote wins
   });
 
   it("ignores an invalid voted target and falls back", () => {
@@ -48,17 +48,27 @@ describe("chooseNextDestination", () => {
     expect(CITIES.some((c) => c.name === next)).toBe(true);
   });
 
-  it("prefers a nearby unvisited city over the current one", () => {
-    // from Chennai, Mahabalipuram (~50km) should beat far-south Kanyakumari
+  it("prefers a nearby unvisited city over a far-flung one", () => {
+    // from Chennai, a nearby Indian city should beat far-off New York
     const next = chooseNextDestination("Chennai", { visited: [] });
-    expect(next).not.toBe("Kanyakumari");
+    expect(next).not.toBe("New York");
   });
 
   it("steers away from very recently visited cities", () => {
-    const visited = ["Mahabalipuram"];
+    const visited = ["Bengaluru"];
     const next = chooseNextDestination("Chennai", { visited });
-    // Mahabalipuram was just visited → freshness penalised, another city wins
-    expect(next).not.toBe("Mahabalipuram");
+    // Bengaluru was just visited → freshness penalised, another city wins
+    expect(next).not.toBe("Bengaluru");
+  });
+});
+
+describe("global city pool (Phase 16)", () => {
+  it("spans continents — not just Tamil Nadu", () => {
+    const names = new Set(CITIES.map((c) => c.name));
+    for (const world of ["Tokyo", "Paris", "New York", "Cairo", "Sydney"]) {
+      expect(names.has(world)).toBe(true);
+    }
+    expect(CITIES.length).toBeGreaterThan(20);
   });
 });
 
@@ -71,7 +81,7 @@ describe("nearestCandidates (the poll options)", () => {
   });
 
   it("always includes an active quest target so it can be voted up", () => {
-    const cands = nearestCandidates("Chennai", { visited: [], questTarget: "Kanyakumari", k: 3 });
-    expect(cands).toContain("Kanyakumari");
+    const cands = nearestCandidates("Chennai", { visited: [], questTarget: "Tokyo", k: 3 });
+    expect(cands).toContain("Tokyo");
   });
 });

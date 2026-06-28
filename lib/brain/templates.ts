@@ -43,14 +43,38 @@ const RESTING = [
   "Too dark to walk. Camped by {city}, listening to the night.",
 ];
 
+const TRANSIT = [
+  "In transit toward {to} — watching the world scroll by below.",
+  "On the long way to {to}, somewhere over land and sea.",
+  "Crossing oceans to reach {to}. Strange to be so far from home.",
+];
+
+// ---- the dwelling life (Phase 17): a visit is a real stay, not a flash ----
+const EXPLORING = [
+  "Wandering {city}, taking it all in — {note}.",
+  "No rush today, machan. Just {city} and me.",
+  "Found a quiet corner of {city} to call mine for now.",
+  "Letting {city} unfold slowly. {note}.",
+];
+const WORKING = [
+  "Earning my keep in {city} — coins don't fall from the sky, machan.",
+  "Working the day through in {city}. The wallet was looking thin.",
+  "A bit of honest work in {city} before the road calls again.",
+];
+const DECIDING = [
+  "Sitting in {city}, wondering where the road goes next.",
+  "Map in my head, tea in my hand — where to from {city}, machan?",
+  "Restless in {city} now. Time to pick the next horizon.",
+];
+
 /** Deterministic pick — no RNG, so ticks are replayable. */
 function pick<T>(arr: T[], seed: number): T {
   return arr[((seed % arr.length) + arr.length) % arr.length];
 }
 
-export function walkingLine(part: string, to: Waypoint, seed: number): string {
+export function walkingLine(part: string, to: Waypoint, seed: number, interjection = "machan"): string {
   const lines = WALKING[part] ?? WALKING.morning;
-  return pick(lines, seed).replaceAll("{to}", to.name);
+  return pick(lines, seed).replaceAll("{to}", to.name).replaceAll("machan", interjection);
 }
 
 export function arrivingLine(city: Waypoint, seed: number): string {
@@ -61,6 +85,25 @@ export function restingLine(city: Waypoint, seed: number): string {
   return pick(RESTING, seed).replaceAll("{city}", city.name);
 }
 
+export function transitLine(to: Waypoint, seed: number): string {
+  return pick(TRANSIT, seed).replaceAll("{to}", to.name);
+}
+
+export function exploringLine(city: Waypoint, seed: number, interjection = "machan"): string {
+  return pick(EXPLORING, seed)
+    .replaceAll("{city}", city.name)
+    .replaceAll("{note}", city.note)
+    .replaceAll("machan", interjection);
+}
+
+export function workingLine(city: Waypoint, seed: number, interjection = "machan"): string {
+  return pick(WORKING, seed).replaceAll("{city}", city.name).replaceAll("machan", interjection);
+}
+
+export function decidingLine(city: Waypoint, seed: number, interjection = "machan"): string {
+  return pick(DECIDING, seed).replaceAll("{city}", city.name).replaceAll("machan", interjection);
+}
+
 const WARMUP = [
   "Enna, {handle}!",
   "Sollu, {handle}…",
@@ -69,6 +112,6 @@ const WARMUP = [
 ];
 
 /** Instant (hot) acknowledgement of a viewer; the real reply attaches as voice. */
-export function warmupLine(handle: string, seed: number): string {
-  return pick(WARMUP, seed).replaceAll("{handle}", handle);
+export function warmupLine(handle: string, seed: number, interjection = "machan"): string {
+  return pick(WARMUP, seed).replaceAll("{handle}", handle).replaceAll("machan", interjection);
 }

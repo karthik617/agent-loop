@@ -3,12 +3,13 @@ import { runTick, DEFAULT_TICK_CONFIG, type TickResult, type Senses } from "./ti
 import type { WorldStateRow } from "../db/schema";
 import { CITIES } from "../journey/route";
 
-const FROM = CITIES[0].name; // Chennai
-const TO = CITIES[1].name; // Mahabalipuram
+const FROM = "Chennai";
+const TO = "Bengaluru"; // a short (~290km) walking leg — below the transit threshold
 
 function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
   const start = CITIES[0];
   return {
+    botId: "elango",
     id: 1,
     legIndex: 0,
     fromCity: FROM,
@@ -32,6 +33,19 @@ function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
     pendingRideKm: 0,
     needsHelp: false,
     peril: null,
+    poll: null,
+    // life FSM + economy/transport (Phase 17)
+    lifeState: "TRAVELING",
+    dwellUntilTick: 0,
+    currentActivity: null,
+    pendingDecision: null,
+    decisionRequestedTick: 0,
+    dailyCost: 8,
+    incomePerTick: 0,
+    workTicksLeft: 0,
+    currentMode: "walk",
+    lastTransport: null,
+    lastDayBilled: 0,
     startedAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -59,28 +73,55 @@ describe("runTick", () => {
     expect(r.decide.mood).toBe("sleepy");
   });
 
-  it("keeps the hot path output free of LLM/organ work (route empty, spend 0)", () => {
+  it("keeps the hot path pure — no LLM/organ work done in runTick itself (spend 0 on a calm tick)", () => {
     const r = runTick(seed(), daytime);
-    expect(r.decide.route).toEqual([]);
-    expect(r.decide.spend).toBe(0);
+    expect(r.decide.route).toEqual(["voice"]); // every tick *wants* a voice (Phase 16); runTick itself does no LLM
+    expect(r.decide.spend).toBe(0); // …but a calm tick is a low-value moment for the budget guard
     expect(r.perceive.weather).toBeNull();
   });
 
-  it("marks an arrival when the destination is reached", () => {
+  it("marks an arrival and begins a real stay (Phase 17)", () => {
     // start near the end of the leg so one tick crosses into the destination city
-    const r = runTick(seed({ progress: 0.99 }), daytime);
+    const r = runTick(seed({ progress: 0.999 }), daytime);
     expect(r.decide.intent).toBe("arriving");
     expect(r.next.city).toBe(TO);
     expect(r.decide.mood).toBe("delighted");
+    expect(r.arrived).toBe(true);
+    expect(r.next.lifeState).toBe("SETTLING"); // lingers, instead of zooming straight on
   });
 
-  it("picks a dynamic next destination on arrival (Phase 10)", () => {
-    const r: TickResult = runTick(seed({ progress: 0.99 }), daytime);
+  it("does not auto-pick a destination on arrival — it stays put for the navigator to decide (Phase 17)", () => {
+    const r: TickResult = runTick(seed({ progress: 0.999 }), daytime);
     expect(r.next.fromCity).toBe(TO); // arrived city becomes the new origin
-    expect(r.next.toCity).not.toBe(TO); // a fresh destination is chosen
-    expect(CITIES.some((c) => c.name === r.next.toCity)).toBe(true);
+    expect(r.next.toCity).toBe(TO); // parked here — the navigator (LLM) chooses next, not the hot path
     expect(r.next.visited).toContain(TO);
     expect(r.next.progress).toBe(0);
+    expect(r.next.dwellUntilTick).toBeGreaterThan(r.next.tickCount); // a stay window opened
+  });
+
+  it("applies a pending travel decision when deciding, honouring the chosen transport (Phase 17)", () => {
+    const r = runTick(
+      seed({
+        lifeState: "DECIDING",
+        city: TO,
+        fromCity: TO,
+        toCity: TO,
+        wallet: 200,
+        pendingDecision: {
+          action: "travel",
+          targetCity: "Madurai",
+          transport: "train",
+          reason: "off to see Madurai",
+          decidedAtTick: 0,
+          model: "qwen3:4b",
+        },
+      }),
+      daytime,
+    );
+    expect(r.appliedDecision).toBe(true);
+    expect(r.next.lifeState).toBe("TRAVELING");
+    expect(r.next.toCity).toBe("Madurai");
+    expect(r.next.currentMode).toBe("train");
   });
 
   it("paces by traffic + clock, and reports speed/ETA/time (Phase 13)", () => {
@@ -93,11 +134,66 @@ describe("runTick", () => {
     expect(rush.perceive.clock).toMatch(/· \d\d:\d\d IST$/);
   });
 
-  it("follows the audience vote for the next destination (Phase 11)", () => {
-    // arriving at TO, the voted target steers where he heads next
-    const r = runTick(seed({ progress: 0.99 }), daytime, undefined, null, undefined, "Madurai");
-    expect(r.next.fromCity).toBe(TO);
-    expect(r.next.toCity).toBe("Madurai");
+  it("forces a broke bot to work instead of travelling, even when it 'chose' to go (Phase 17)", () => {
+    // the LLM may pick travel, but code enforces the money: too poor to leave → work first
+    const r = runTick(
+      seed({
+        lifeState: "DECIDING",
+        city: TO,
+        fromCity: TO,
+        toCity: TO,
+        wallet: 10, // below WORK_THRESHOLD (25)
+        pendingDecision: { action: "travel", targetCity: "Madurai", reason: "wanderlust", decidedAtTick: 0, model: "qwen3:4b" },
+      }),
+      daytime,
+    );
+    expect(r.next.lifeState).toBe("WORKING");
+    expect(r.next.toCity).toBe(TO); // didn't leave — can't afford it yet
+  });
+
+  it("earns money while working, then moves to deciding once solvent (Phase 17)", () => {
+    const r = runTick(
+      seed({ lifeState: "WORKING", city: TO, fromCity: TO, toCity: TO, wallet: 10, incomePerTick: 12, dwellUntilTick: 100 }),
+      daytime,
+    );
+    expect(r.next.wallet).toBeGreaterThan(10); // a day's honest work pays
+    expect(r.decide.intent).toBe("working");
+  });
+
+  it("spends money and reports the mode while travelling by bus (Phase 17)", () => {
+    const r = runTick(seed({ currentMode: "bus", wallet: 100 }), daytime);
+    expect(r.act.mode).toBe("bus");
+    expect(r.act.legCost!).toBeGreaterThan(0);
+    expect(r.next.wallet).toBeLessThan(100); // the fare comes out of the wallet
+  });
+
+  it("charges living cost once when an in-world day rolls over (Phase 17)", () => {
+    // tickCount 23 → tick 24 is in-world day 1 (24 ticks/day at 60 min/tick)
+    const r = runTick(
+      seed({ tickCount: 23, lifeState: "EXPLORING", dwellUntilTick: 1000, wallet: 100, dailyCost: 8, lastDayBilled: 0 }),
+      daytime,
+    );
+    expect(r.next.lastDayBilled).toBe(1);
+    expect(r.next.wallet).toBeCloseTo(92, 5); // 100 − 8 living cost
+  });
+
+  it("flies long ocean legs as fast transit — moving at night, no energy drain (Phase 16)", () => {
+    const leg = {
+      fromCity: "Chennai",
+      toCity: "Tokyo",
+      polyline: [
+        { lat: 13.08, lon: 80.27 },
+        { lat: 35.68, lon: 139.65 },
+      ],
+      km: 6000,
+      durationSec: 0,
+      source: "straight" as const,
+    };
+    const r = runTick(seed({ energy: 50, toCity: "Tokyo" }), night, undefined, null, leg);
+    expect(r.decide.intent).toBe("travelling"); // not "resting", though it's 2am
+    expect(r.act.movedKm).toBeGreaterThan(0); // transit presses on through the night
+    expect(r.next.energy).toBeGreaterThanOrEqual(50); // you rest en route — no drain
+    expect(r.act.storyTemplate).toMatch(/transit|Crossing|way to/i);
   });
 
   it("never drops below the energy floor", () => {
@@ -118,14 +214,16 @@ describe("runTick", () => {
     expect(r.decide.mood).toBe("weary"); // 38°C is punishing
   });
 
-  it("wakes the Voice organ on arrival, stays silent on calm walking (Phase 3)", () => {
-    const arrival = runTick(seed({ progress: 0.99 }), daytime);
+  it("wakes the Voice organ on every tick — including calm walking (Phase 16)", () => {
+    const arrival = runTick(seed({ progress: 0.999 }), daytime);
     expect(arrival.decide.route).toContain("voice");
+    expect(arrival.decide.spend).toBeGreaterThan(0); // a big moment
 
-    // a plain walking tick with no mood change must not spend the warm tier
+    // a plain walking tick still speaks now (no canned line as the final word)…
     const calm = runTick(seed({ mood: "content" }), daytime);
     expect(calm.decide.intent).toBe("walking");
-    expect(calm.decide.route).toEqual([]);
+    expect(calm.decide.route).toContain("voice");
+    expect(calm.decide.spend).toBe(0); // …though the budget guard rates it low
   });
 
   it("wakes the Voice organ when mood shifts (e.g. heat sets in)", () => {
@@ -178,7 +276,7 @@ describe("runTick", () => {
 
     // arriving at the target on a later tick completes the quest
     const arriving = seed({
-      progress: 0.99,
+      progress: 0.999,
       quest: { text: "Reach Mahabalipuram for Pongal", targetCity: TO, deadlineTick: 50 },
     });
     const done = runTick(arriving, daytime);

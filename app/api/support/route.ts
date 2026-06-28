@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { ensureSession, sanitizeHandle } from "@/lib/identity";
-import { addPending } from "@/lib/brain/store";
+import { addPending, DEFAULT_BOT } from "@/lib/brain/store";
 import { recordDeed } from "@/lib/people/people";
 
 export const runtime = "nodejs";
@@ -17,19 +17,24 @@ type Gift = keyof typeof GIFTS;
 
 /** A viewer supports Elango: queues the effect and credits their profile. */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { kind?: string; handle?: string };
+  const body = (await req.json().catch(() => ({}))) as {
+    kind?: string;
+    handle?: string;
+    bot?: string;
+  };
   const kind = body.kind as Gift;
   const gift = GIFTS[kind];
   if (!gift) {
     return NextResponse.json({ error: "unknown gift" }, { status: 400 });
   }
 
+  const botId = new URL(req.url).searchParams.get("bot") ?? body.bot ?? DEFAULT_BOT;
   const sessionId = await ensureSession();
   const handle = sanitizeHandle(body.handle);
 
   const [person] = await Promise.all([
     recordDeed(sessionId, handle, gift.deed),
-    addPending(gift.energy, gift.rideKm),
+    addPending(botId, gift.energy, gift.rideKm),
   ]);
 
   return NextResponse.json({ ok: true, gift: gift.label, bond: person.bond, deeds: person.deeds });

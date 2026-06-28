@@ -9,9 +9,10 @@ memory & relationships, emergent events). See [`docs/IMPLEMENTATION_PLAN.md`](do
 ## Prerequisites
 
 - Node 20+, Docker, and a running [Ollama](https://ollama.com) daemon.
-- Pull the models: `ollama pull llama3.2:3b && ollama pull nomic-embed-text`
-- Optional (cold-tier vision, off by default): `ollama pull moondream`, then run with `EYES_ENABLED=1`
-  — the Eyes organ then captions the **real photo** of his current city (fetched from Wikipedia).
+- Pull the models: `ollama pull llama3.2:3b && ollama pull nomic-embed-text && ollama pull qwen3:4b`
+  — `llama3.2:3b` voices the characters, `nomic-embed-text` powers memory recall, and `qwen3:4b`
+  is the reasoning brain that makes each character's human-like life decisions (where to go, by what
+  transport, when to rest or work). Decisions are slow on CPU by design; the world waits patiently.
 
 ## Setup
 

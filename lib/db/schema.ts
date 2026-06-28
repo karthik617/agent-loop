@@ -20,6 +20,7 @@ import {
   boolean,
   vector,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 export const EMBED_DIM = 768; // nomic-embed-text
@@ -52,7 +53,9 @@ export const tickEvent = pgTable(
 );
 
 export const worldState = pgTable("world_state", {
-  id: integer("id").primaryKey(), // always 1 (singleton)
+  // Per-bot key (Phase 15). Each bot has exactly one world_state row.
+  botId: text("bot_id").primaryKey().notNull().default("elango"),
+  id: integer("id").notNull().default(1), // legacy singleton id — kept so pre-cast code/migrations stay valid
   legIndex: integer("leg_index").notNull().default(0), // legacy (pre-Phase 10), unused
   // dynamic path (Phase 10): the current leg is fromCity → toCity along OSM geometry
   fromCity: text("from_city").notNull().default("Chennai"),
@@ -64,9 +67,22 @@ export const worldState = pgTable("world_state", {
   city: text("city").notNull(),
   mood: text("mood").notNull().default("content"),
   energy: real("energy").notNull().default(100),
-  wallet: integer("wallet").notNull().default(0),
+  wallet: real("wallet").notNull().default(0), // coins; widened to real (Phase 17) for per-km debits
   totalKm: real("total_km").notNull().default(0),
   tickCount: integer("tick_count").notNull().default(0),
+  // ---- a human-like life: dwell + decide instead of always-travelling (Phase 17) ----
+  lifeState: text("life_state").notNull().default("TRAVELING"), // SETTLING|EXPLORING|RESTING|WORKING|DECIDING|TRAVELING
+  dwellUntilTick: integer("dwell_until_tick").notNull().default(0), // tickCount at which the current stay ends
+  currentActivity: text("current_activity"), // free-text, e.g. "busking near the temple"
+  pendingDecision: jsonb("pending_decision").$type<PendingDecision>(), // warm-tier LLM decision, applied by the hot path
+  decisionRequestedTick: integer("decision_requested_tick").notNull().default(0), // guard against duplicate in-flight requests
+  // ---- real earn/spend economy (Phase 17) ----
+  dailyCost: real("daily_cost").notNull().default(8), // living cost per in-world day
+  incomePerTick: real("income_per_tick").notNull().default(0), // earned per tick while WORKING
+  workTicksLeft: integer("work_ticks_left").notNull().default(0), // countdown while WORKING
+  currentMode: text("current_mode").notNull().default("walk"), // walk|bus|train|flight|boat
+  lastTransport: text("last_transport"), // last mode actually used (telemetry/UI)
+  lastDayBilled: integer("last_day_billed").notNull().default(0), // in-world day index already charged living cost
   // emergent-events pacing + state (Phase 7)
   moodFlag: text("mood_flag"), // beat-imposed mood, while active
   moodUntil: integer("mood_until").notNull().default(0), // tick the mood beat expires
@@ -176,6 +192,7 @@ export interface Perceive {
   tempC: number | null; // real temperature (Phase 2)
   moon: string; // computed moon phase (Phase 2)
   clock?: string; // in-world time label, e.g. "Day 2 · 14:20" (Phase 13)
+  whereabouts?: string; // human "where am I / how am I travelling" (Phase 17), e.g. "by train from Colombo to Madurai · almost there"
   memory: string[]; // recalled facts — populated in Phase 5
   chat?: ChatStimulus; // present on kind="chat" events (Phase 4)
 }
@@ -192,6 +209,11 @@ export interface Decide {
   intent: string; // walking | arriving | resting …
   route: string[]; // organs to wake — Phase 1 is hot-only, so []
   spend: number; // budget units — 0 until Phase 8
+  // Phase 18: the worker stamps whether it actually enqueued an LLM line for this
+  // event. true → the feed shows a "writing…" placeholder until the real line lands;
+  // false → a silent in-between tick the feed hides (no canned line ever shown).
+  // undefined on legacy rows → treated as "show as-is" for backward compatibility.
+  narrate?: boolean;
 }
 
 export interface Act {
@@ -203,6 +225,27 @@ export interface Act {
   speedKmh?: number; // effective speed this tick (road speed ÷ traffic)
   traffic?: string; // "clear" | "light" | "moderate" | "heavy"
   etaMin?: number | null; // in-world minutes to the next city, or null if resting
+  // economy + transport (Phase 17)
+  mode?: TransportKey; // the transport actually used this tick
+  legCost?: number; // coins debited this tick (travel + any living cost folded by the worker)
+}
+
+/** The five ways a character gets around (Phase 17). Detailed in lib/journey/transport.ts. */
+export type TransportKey = "walk" | "bus" | "train" | "flight" | "boat";
+
+/** A character's own life states (Phase 17) — replaces the always-travelling model. */
+export type LifeState = "SETTLING" | "EXPLORING" | "RESTING" | "WORKING" | "DECIDING" | "TRAVELING";
+
+/** A human-like life decision made by the navigator organ (qwen3:4b), applied by the
+ *  deterministic hot path on the next tick. The LLM *chooses*; code *enforces* (money/transport). */
+export interface PendingDecision {
+  action: "stay" | "travel" | "rest" | "work";
+  targetCity?: string; // when action === "travel"
+  transport?: TransportKey; // chosen mode for the leg (validated/affordability-checked in code)
+  stayTicks?: number; // for stay/rest/work: how long before re-deciding
+  reason: string; // one-line human rationale (also a narration seed)
+  decidedAtTick: number; // the bot's tickCount when produced — staleness guard
+  model: string; // "qwen3:4b" | "fallback"
 }
 
 /** Provenance of generated content: the model, or a non-LLM fallback (Phase 13). */
@@ -214,6 +257,9 @@ export interface Voice {
   model: string;
   ms: number; // generation latency
   source?: GenSource; // "llm" when the model produced it (Phase 13)
+  // a two-voice exchange when this is an encounter dialogue (Phase 15); `text`
+  // holds the flattened version for clients that don't render the structured form.
+  lines?: { speaker: string; text: string }[];
 }
 
 /** Cold-tier organ results (Phase 9). Each is optional + budget/availability gated. */
@@ -279,3 +325,146 @@ export const pollVote = pgTable("poll_vote", {
 
 export type WorldStateRow = typeof worldState.$inferSelect;
 export type TickEventRow = typeof tickEvent.$inferSelect;
+
+// ===========================================================================
+// Phase 15 — a living cast: multiple bots, relationships, encounters, a
+// strongly-scripted orchestrator, and a global serial LLM job queue.
+// ===========================================================================
+
+/** Generated personality knobs (0..1 unless noted) — deterministically tint a bot. */
+export interface BotTraits {
+  warmth: number;
+  humor: number;
+  courage: number;
+  restlessness: number; // high → wanderer; low → stays near home
+  dialect: string; // a flavour word, e.g. "Madurai Tamil"
+  interjection: string; // their verbal tic, e.g. "machan", "aiyo", "da"
+}
+
+/** The cast registry — one row per character. Elango is the fixed anchor; the
+ *  rest are procedurally generated (lib/world/generate.ts). */
+export const bot = pgTable("bot", {
+  slug: text("slug").primaryKey(),
+  name: text("name").notNull(),
+  archetype: text("archetype").notNull(), // musician | nurse | photographer | …
+  systemPrompt: text("system_prompt").notNull(), // persona block for the Voice organ
+  traits: jsonb("traits").$type<BotTraits>().notNull(),
+  voiceModel: text("voice_model").notNull().default("llama3.2:3b"),
+  color: text("color").notNull(), // contrast-safe map/feed accent
+  icon: text("icon").notNull(), // Material Symbol glyph name
+  homeCity: text("home_city").notNull(),
+  startCity: text("start_city").notNull(),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type BotRow = typeof bot.$inferSelect;
+
+/** The kinds of bond two bots can share. Symmetric kinds are stored in both
+ *  directions; parent/child are directional. */
+export type RelationKind =
+  | "friend"
+  | "family"
+  | "sibling"
+  | "parent"
+  | "child"
+  | "lover"
+  | "partner"
+  | "rival"
+  | "colleague";
+
+/** A directed edge a→b in the relationship graph. */
+export const botRelationship = pgTable(
+  "bot_relationship",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    a: text("a").notNull(), // bot slug
+    b: text("b").notNull(), // bot slug
+    kind: text("kind").$type<RelationKind>().notNull(),
+    bond: real("bond").notNull().default(0.5), // 0..1 closeness, mutated by encounters
+    note: text("note"), // "childhood friends from Madurai"
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("bot_relationship_a_idx").on(t.a)],
+);
+
+export type BotRelationshipRow = typeof botRelationship.$inferSelect;
+
+/** Per-bot instructions an authored scenario hands down to the hot path. */
+export interface ScenarioPayload {
+  title: string; // the director's framing line, e.g. "Meena hurries to her brother"
+  perBot: Record<
+    string,
+    {
+      questText?: string;
+      targetCity?: string;
+      mood?: string;
+      moodTicks?: number;
+      beatText?: string; // a narrated hook for that bot's next tick
+    }
+  >;
+}
+
+/** An authored story arc the orchestrator drives across ticks (Phase 15). */
+export const scenario = pgTable("scenario", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  key: text("key").notNull(), // stable id for pacing/dedupe, e.g. "reunion:elango+meena"
+  kind: text("kind").notNull(), // reunion | rescue | group-trip | visit-family | lovers-meet | rivalry
+  status: text("status").notNull().default("active"), // active | completed | expired
+  participants: jsonb("participants").$type<string[]>().notNull(),
+  targetCity: text("target_city"),
+  payload: jsonb("payload").$type<ScenarioPayload>().notNull(),
+  openedTick: integer("opened_tick").notNull(),
+  deadlineTick: integer("deadline_tick"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ScenarioRow = typeof scenario.$inferSelect;
+
+/** Singleton world-level clock + orchestrator pacing (Phase 15) + the director's
+ *  own mood, which biases the scenarios it authors (Phase 16). */
+export const worldClock = pgTable("world_clock", {
+  id: integer("id").primaryKey().default(1), // always 1
+  worldTick: integer("world_tick").notNull().default(0),
+  lastScenarioTick: integer("last_scenario_tick").notNull().default(0),
+  scenarioHistory: jsonb("scenario_history").$type<BeatRef[]>().notNull().default([]),
+  mood: text("mood").notNull().default("playful"), // the orchestrator's temperament
+  moodUntil: integer("mood_until").notNull().default(0), // worldTick the mood drifts
+  lastSpawnTick: integer("last_spawn_tick").notNull().default(0), // pacing for reliable newcomers (Phase 17)
+});
+
+export type WorldClockRow = typeof worldClock.$inferSelect;
+
+/** Dedupe guard so one meeting isn't re-fired every tick (Phase 15). */
+export const encounterState = pgTable("encounter_state", {
+  pair: text("pair").primaryKey(), // canonical "a|b" (slugs sorted)
+  city: text("city").notNull(),
+  lastTick: integer("last_tick").notNull(),
+  count: integer("count").notNull().default(0),
+});
+
+export type EncounterStateRow = typeof encounterState.$inferSelect;
+
+// ===========================================================================
+// Phase 17 — a human-like life: per-bot place memory so a character only
+// revisits somewhere they genuinely loved, and otherwise seeks novelty.
+// ===========================================================================
+
+/** How a bot feels about a city it has stayed in. One row per (bot, city). */
+export const placeAffinity = pgTable(
+  "place_affinity",
+  {
+    botId: text("bot_id").notNull(),
+    city: text("city").notNull(),
+    affinity: real("affinity").notNull().default(0.5), // 0..1 — how much they liked it
+    visitCount: integer("visit_count").notNull().default(0),
+    lastVisitTick: integer("last_visit_tick").notNull().default(0), // worldTick of the last stay
+    memory: text("memory"), // one-line "what happened here"
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.botId, t.city] }), index("place_affinity_bot_idx").on(t.botId)],
+);
+
+export type PlaceAffinityRow = typeof placeAffinity.$inferSelect;
