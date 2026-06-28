@@ -1,7 +1,8 @@
 import { NextResponse, after } from "next/server";
 import { ensureSession, sanitizeHandle } from "@/lib/identity";
 import { appendChat, attachVoice, currentState, DEFAULT_BOT } from "@/lib/brain/store";
-import { replyToChat } from "@/lib/organs/voice";
+import { replyToChat, type Persona } from "@/lib/organs/voice";
+import { getBot } from "@/lib/world/store";
 import { recall } from "@/lib/memory/recall";
 import { recordChat } from "@/lib/people/people";
 
@@ -38,8 +39,18 @@ export async function POST(req: Request) {
   const event = await appendChat(botId, { sessionId, handle, message }, memory);
   const state = await currentState(botId);
 
+  // reply in the ADDRESSED bot's own voice (Phase 22) — not always as Elango. The
+  // bot table may be empty in single-bot/legacy runs, in which case persona stays
+  // null and the default Elango voice is used, keeping Phase 4/5 e2e green.
+  const bot = await getBot(botId).catch(() => null);
+  const persona: Persona | null = bot
+    ? { name: bot.name, systemPrompt: bot.systemPrompt, voiceModel: bot.voiceModel, traits: bot.traits }
+    : null;
+
   after(async () => {
     const voice = await replyToChat({
+      persona,
+      botName: bot?.name,
       handle,
       message,
       city: state?.city,

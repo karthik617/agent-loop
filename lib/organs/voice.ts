@@ -13,7 +13,7 @@ import { ollama } from "../ollama";
 import { withOllama } from "../ollama-gate";
 import { env } from "../env";
 import { WORK_THRESHOLD } from "../economy/profiles";
-import type { Voice } from "../db/schema";
+import type { Voice, BotTraits } from "../db/schema";
 import type { TickResult } from "../brain/tick";
 
 // Generous by design: every model call is serialized (lib/ollama-gate), so a line
@@ -26,17 +26,37 @@ export interface Persona {
   name: string;
   systemPrompt: string; // the character block (who they are)
   voiceModel?: string;
+  traits?: BotTraits | null; // shapes their distinct cadence/dialect (Phase 22)
 }
 
 // Elango is the fixed anchor + the default persona for every legacy path.
 const ELANGO_PERSONA = `You are Elango: a warm, funny, observant Tamil man wandering the world, sharing his journey with people who follow along.`;
-// Universal style/format rules appended to every persona.
-const STYLE = `Talk like a real human being, NOT an AI, narrator, or assistant. Be casual and a little imperfect — contractions, half-thoughts, a sigh or a laugh, real feeling. First person, present tense, just 1-2 short spoken sentences, the way you'd actually say it out loud to a friend. Natural English with the occasional Tamil word (machan, aiyo, semma). Never explain yourself, never be formal, no lists, no emojis, no markdown, no quotation marks. Don't repeat the prompt back.`;
+// Universal FORMAT rules — *how* to speak, never what language or temperament. The
+// part that makes a character distinct lives in voiceStyle(), so a worldwide cast no
+// longer all sounds the same (Phase 22; the old STYLE forced Tamil-English on everyone).
+const FORMAT = `Talk like a real human being, NOT an AI, narrator, or assistant — casual and a little imperfect, with contractions, half-thoughts, a sigh or a laugh, real feeling. First person, present tense, the way you'd actually say it out loud. No lists, no emojis, no markdown, no quotation marks. Never explain yourself, never be formal, and don't repeat the prompt back.`;
+
+/** Per-character voice rules derived from a bot's traits so two characters never
+ *  sound alike (Phase 22). Cadence + length come from temperament; the regional
+ *  rhythm and a *sparing* interjection come from the bot itself, not a global default. */
+export function voiceStyle(t?: BotTraits | null): string {
+  if (!t) return "natural and easy, one or two short spoken sentences";
+  const bits: string[] = [];
+  if (t.warmth < 0.4 || t.humor < 0.35) bits.push("terse — clipped fragments, rarely more than eight words, no filler");
+  else if (t.warmth > 0.7) bits.push("warm and talkative, a flowing sentence or two");
+  else bits.push("one or two short spoken sentences");
+  if (t.humor > 0.65) bits.push("quick with a wry, throwaway joke");
+  if (t.courage < 0.4) bits.push("a little hesitant, sometimes trailing off mid-thought");
+  if (t.restlessness > 0.7) bits.push("restless, darting between thoughts");
+  if (t.dialect) bits.push(`your English carries the rhythm of ${t.dialect}`);
+  if (t.interjection) bits.push(`you let slip "${t.interjection}" now and then, never overdone`);
+  return bits.join("; ");
+}
 
 /** Build the system prompt for a persona (defaults to Elango). */
 export function systemFor(persona?: Persona | null): string {
   const who = persona?.systemPrompt?.trim() || ELANGO_PERSONA;
-  return `${who}\n${STYLE}`;
+  return `${who}\nYour voice: ${voiceStyle(persona?.traits)}.\n${FORMAT}`;
 }
 
 /** The voice model a persona uses, falling back to the env default. */

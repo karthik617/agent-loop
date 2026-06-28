@@ -162,7 +162,7 @@ async function tickBot(bot: BotRow | null, inWorldDate: Date, worldTick: number)
   const botId = bot?.slug ?? "elango";
   const name = bot?.name ?? "Elango";
   const persona: Persona | null = bot
-    ? { name: bot.name, systemPrompt: bot.systemPrompt, voiceModel: bot.voiceModel }
+    ? { name: bot.name, systemPrompt: bot.systemPrompt, voiceModel: bot.voiceModel, traits: bot.traits }
     : null;
   const tickPersona = bot ? { interjection: bot.traits?.interjection } : null;
 
@@ -387,6 +387,7 @@ function participantOf(s: BotSnapshot): import("../lib/organs/dialogue").Dialogu
   return {
     name: s.bot!.name,
     systemPrompt: s.bot!.systemPrompt,
+    traits: s.bot!.traits,
     whereabouts: next.currentActivity ?? null,
     fromCity: prior,
     transport: next.lastTransport ? modeByKey(next.lastTransport).label : null,
@@ -596,7 +597,7 @@ async function runCorrespondence(snapshots: BotSnapshot[], worldTick: number, mo
 
   if (!CORRESPOND_OFFLINE) {
     const job = generateCorrespondence({
-      from: { name: sender.bot.name, systemPrompt: sender.bot.systemPrompt },
+      from: { name: sender.bot.name, systemPrompt: sender.bot.systemPrompt, traits: sender.bot.traits },
       toName: recip.bot.name,
       kind: chosen.rel.kind,
       fromCity: sender.result.next.city,

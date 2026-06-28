@@ -7,14 +7,15 @@
  * on the road, not small talk. Fired async like narration; degrades to the instant
  * template line on any failure.
  */
-import { generate } from "./voice";
+import { generate, voiceStyle } from "./voice";
 import { env } from "../env";
-import type { Voice, RelationKind } from "../db/schema";
+import type { Voice, RelationKind, BotTraits } from "../db/schema";
 
 /** A character's live situation at the moment of meeting — the conversational fuel. */
 export interface DialogueParticipant {
   name: string;
   systemPrompt: string; // their persona block (who they are, their dream, their quirk)
+  traits?: BotTraits | null; // their distinct voice (Phase 22) — so the two never sound alike
   whereabouts?: string | null; // what they're doing now, e.g. "working in Havana" / "just arrived"
   fromCity?: string | null; // where they last came from
   transport?: string | null; // how they last travelled, e.g. "by train" / "by plane"
@@ -26,9 +27,10 @@ export interface DialogueParticipant {
 const SYSTEM =
   "You write the REAL conversation two travellers have when they cross paths — the kind you'd actually overhear, never a script, and NOTHING like an AI. " +
   "They talk like people who live on the road: where they've been, how they got here, what they're doing for money, what's next, who they miss. " +
+  "Give each speaker their OWN distinct voice exactly as described — they must NOT sound alike. " +
   "They interrupt, tease, complain, laugh, trail off. Output EXACTLY 4 to 6 lines, ALTERNATING speakers, EACH on its OWN line, prefixed with the speaker's name and a colon (e.g. 'Meena: ...'). " +
-  "Each line is one or two casual spoken sentences, true to that person's mood, work and history. " +
-  "Natural spoken English with the odd Tamil word (machan, aiyo, semma, da) — never full Tamil script. " +
+  "Each line is one or two casual spoken sentences, true to that person's voice, mood, work and history. " +
+  "Spoken English; any regional words only as that character naturally would, used sparingly — never full non-English script. " +
   "No narration, no stage directions, no emojis, no quotation marks, nothing formal.";
 
 function relationLine(kind: RelationKind, a: string, b: string): string {
@@ -106,8 +108,8 @@ function situation(p: DialogueParticipant): string {
 export async function generateDialogue(opts: DialogueOpts): Promise<Voice | null> {
   const topic = TOPICS[Math.abs(opts.seed ?? 0) % TOPICS.length];
   const prompt =
-    `${opts.a.name}: ${opts.a.systemPrompt}\n` +
-    `${opts.b.name}: ${opts.b.systemPrompt}\n` +
+    `${opts.a.name}: ${opts.a.systemPrompt} (voice: ${voiceStyle(opts.a.traits)})\n` +
+    `${opts.b.name}: ${opts.b.systemPrompt} (voice: ${voiceStyle(opts.b.traits)})\n` +
     `${relationLine(opts.kind, opts.a.name, opts.b.name)} ${opts.note ?? ""}\n` +
     `Right now, in ${opts.city}:\n` +
     `- ${situation(opts.a)}\n` +

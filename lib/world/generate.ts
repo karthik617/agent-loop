@@ -83,8 +83,13 @@ const ARCHETYPES: Archetype[] = [
 
 // contrast-safe accents that read on the dark glass UI (distinct hues)
 const COLORS = ["#2ec4b6", "#ff6b6b", "#b39bff", "#ffd166", "#8aa0ff", "#5ad1a5", "#ff9f6e", "#7ec8ff", "#e58cc8", "#9ad36a"];
-const INTERJECTIONS = ["machan", "aiyo", "da", "semma", "ayya", "thambi"];
-const DIALECTS = ["Madurai Tamil", "Chennai Tamil", "Kongu Tamil", "Nellai Tamil", "Thanjavur Tamil"];
+// A worldwide cast should sound worldwide, not all Tamil (Phase 22) — Elango stays the
+// Tamil anchor (his own ELANGO.traits), but generated characters draw from a global set.
+const INTERJECTIONS = ["machan", "aiyo", "yaar", "wallah", "che", "mate", "oye", "eh", "habibi", "hombre"];
+const DIALECTS = [
+  "Chennai Tamil", "Bombay Hindi", "Lagos English", "Cairo Arabic", "Lisbon Portuguese",
+  "Mexico City Spanish", "Bangkok Thai", "Glaswegian", "New Orleans English", "Nairobi Swahili",
+];
 
 // deeper persona colour (Phase 16) — sampled so each bot has a backstory, a dream, a quirk
 const ORIGINS = [
