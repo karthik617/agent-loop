@@ -11,7 +11,14 @@ export async function GET() {
   const person = sid ? await getPerson(sid) : null;
   return NextResponse.json({
     person: person
-      ? { handle: person.handle, bond: person.bond, summary: person.summary, deeds: person.deeds }
+      ? {
+          handle: person.handle,
+          bond: person.bond,
+          summary: person.summary,
+          deeds: person.deeds,
+          follows: person.followsBotId,
+          nickname: person.nickname,
+        }
       : null,
   });
 }

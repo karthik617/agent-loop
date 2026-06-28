@@ -374,6 +374,18 @@ export async function eventsSince(seq: number, limit = 50, botId?: string): Prom
     .limit(limit);
 }
 
+/** Events since a wall-clock time — the source for the "while you were away" digest
+ *  (Phase 21). Returns all bots' rows (the caller scopes to the followed character,
+ *  who may appear as a participant in encounters/messages, not just as botId). */
+export async function eventsSinceTime(since: Date, limit = 300): Promise<TickEventRow[]> {
+  return db
+    .select()
+    .from(tickEvent)
+    .where(gt(tickEvent.ts, since))
+    .orderBy(tickEvent.seq)
+    .limit(limit);
+}
+
 // ---- "where next?" poll + votes (Phase 11) ------------------------------
 
 /** Open/replace the poll for a decision city, clearing any old votes for it. */

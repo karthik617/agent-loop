@@ -138,6 +138,10 @@ export const person = pgTable("person", {
   bond: text("bond").notNull().default("newcomer"), // newcomer|friend|regular|patron|legend
   deeds: jsonb("deeds").$type<Deeds>().notNull(),
   summary: text("summary").notNull().default(""), // nightly-refreshed
+  // Phase 21 — the character this viewer has "adopted" to follow, and a private
+  // nickname only they see. Both nullable; a viewer can watch without adopting.
+  followsBotId: text("follows_bot_id"),
+  nickname: text("nickname"),
   firstSeen: timestamp("first_seen", { withTimezone: true }).defaultNow().notNull(),
   lastSeen: timestamp("last_seen", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

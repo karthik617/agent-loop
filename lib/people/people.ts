@@ -109,3 +109,36 @@ export async function activePeopleSince(since: Date): Promise<PersonRow[]> {
 export async function setSummary(sessionId: string, summary: string): Promise<void> {
   await db.update(person).set({ summary, updatedAt: new Date() }).where(eq(person.sessionId, sessionId));
 }
+
+/**
+ * Adopt a character to follow + (optionally) give them a private nickname (Phase 21).
+ * Upserts the profile so following works even before the viewer has chatted. Does NOT
+ * touch last_seen — that would erase the "while you were away" window.
+ */
+export async function setFollow(
+  sessionId: string,
+  handle: string,
+  followsBotId: string,
+  nickname?: string | null,
+): Promise<PersonRow> {
+  const existing = await getPerson(sessionId);
+  const now = new Date();
+  if (!existing) {
+    const [created] = await db
+      .insert(person)
+      .values({ sessionId, handle, deeds: ZERO_DEEDS, bond: computeBond(ZERO_DEEDS), followsBotId, nickname: nickname ?? null })
+      .returning();
+    return created;
+  }
+  const [updated] = await db
+    .update(person)
+    .set({
+      followsBotId,
+      nickname: nickname ?? existing.nickname,
+      handle: handle || existing.handle,
+      updatedAt: now,
+    })
+    .where(eq(person.sessionId, sessionId))
+    .returning();
+  return updated;
+}

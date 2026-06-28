@@ -237,7 +237,7 @@ export default function Home() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
-  const [me, setMe] = useState<{ handle: string; bond: string; summary: string } | null>(null);
+  const [me, setMe] = useState<{ handle: string; bond: string; summary: string; follows?: string | null; nickname?: string | null } | null>(null);
   const [poll, setPoll] = useState<{
     forCity: string;
     candidates: { city: string; pitch: string; votes: number; source?: string }[];
@@ -251,7 +251,24 @@ export default function Home() {
 
   useEffect(() => {
     fetch("/api/session").catch(() => {});
-    fetch("/api/me").then((r) => r.json()).then((d) => setMe(d.person)).catch(() => {});
+    fetch("/api/me")
+      .then((r) => r.json())
+      .then((d) => {
+        setMe(d.person);
+        // if they've adopted a character on a prior visit, centre on them
+        if (d.person?.follows && !localStorage.getItem("elango_watch")) setWatchId(d.person.follows);
+      })
+      .catch(() => {});
+    // server-authoritative "while you were away" recap wins over the client buffer one
+    fetch("/api/digest")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.digest) {
+          setDigest(d.digest);
+          digestDone.current = true;
+        }
+      })
+      .catch(() => {});
     loadPoll();
     const id = setInterval(loadPoll, 4000);
     return () => clearInterval(id);
@@ -398,6 +415,14 @@ export default function Home() {
       else localStorage.removeItem("elango_watch");
     } catch {
       /* ignore */
+    }
+    // persist the adoption to the durable session so it follows you across reloads
+    if (id) {
+      fetch("/api/follow", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ bot: id, handle }),
+      }).catch(() => {});
     }
   }
 
