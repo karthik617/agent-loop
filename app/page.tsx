@@ -1,10 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { themeFor } from "@/lib/theme";
 import type { BotMarker, EncounterPin } from "./ElangoMap";
+
+// Hydration-safe "are we on the client yet?" — false on the server and during the
+// first client render (so SSR markup matches), then true. Lets us gate UI whose
+// initial value comes from localStorage/matchMedia without a hydration mismatch.
+const emptySubscribe = () => () => {};
+function useMounted(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
 
 // Leaflet touches `window`, so load the map client-side only.
 const ElangoMap = dynamic(() => import("./ElangoMap"), {
@@ -311,6 +323,10 @@ export default function Home() {
   const [sound, setSound] = useState(() => typeof window !== "undefined" && localStorage.getItem("elango_sound") === "1");
   const audioCtx = useAmbientSound(sound);
   const lastChimeSeq = useRef(-1);
+  const mounted = useMounted();
+  // client-only display state — folded in only after mount so SSR markup matches
+  const calmActive = mounted && calm;
+  const soundActive = mounted && sound;
 
   const [handle, setHandle] = useState<string>(() =>
     typeof window !== "undefined" ? localStorage.getItem("elango_handle") || "" : "",
@@ -591,7 +607,7 @@ export default function Home() {
 
   return (
     <main
-      className={`mx-auto min-h-dvh max-w-5xl px-4 py-6 text-on-surface sm:px-6 sm:py-10${calm ? " calm" : ""}`}
+      className={`mx-auto min-h-dvh max-w-5xl px-4 py-6 text-on-surface sm:px-6 sm:py-10${calmActive ? " calm" : ""}`}
       style={
         {
           "--color-primary": theme.primary,
@@ -604,11 +620,11 @@ export default function Home() {
           "--color-outline-variant": theme.outlineVariant,
           "--c-glass-bg": theme.glassBg,
           "--c-glass-border": theme.glassBorder,
-          transition: calm ? "none" : "color 3s ease",
+          transition: calmActive ? "none" : "color 3s ease",
         } as React.CSSProperties
       }
     >
-      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: calm ? "none" : "background 3s ease" }} />
+      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: calmActive ? "none" : "background 3s ease" }} />
 
       {/* ── Header: just the world's name + its clock. Nothing to monitor. ── */}
       <header className="mb-6 flex items-center justify-between gap-3">
@@ -631,27 +647,27 @@ export default function Home() {
           )}
           <button
             onClick={toggleSound}
-            aria-pressed={sound}
-            aria-label={sound ? "Mute ambient sound" : "Play ambient sound"}
-            title={sound ? "Mute ambient sound" : "Play ambient sound"}
-            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${sound ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
+            aria-pressed={soundActive}
+            aria-label={soundActive ? "Mute ambient sound" : "Play ambient sound"}
+            title={soundActive ? "Mute ambient sound" : "Play ambient sound"}
+            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${soundActive ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
           >
-            <Icon name={sound ? "volume_up" : "volume_off"} className="!text-lg" />
+            <Icon name={soundActive ? "volume_up" : "volume_off"} className="!text-lg" />
           </button>
           <button
             onClick={toggleCalm}
-            aria-pressed={calm}
-            aria-label={calm ? "Turn off calm mode" : "Turn on calm mode (reduce motion)"}
-            title={calm ? "Calm mode on — motion stilled" : "Calm mode — still all motion"}
-            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${calm ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
+            aria-pressed={calmActive}
+            aria-label={calmActive ? "Turn off calm mode" : "Turn on calm mode (reduce motion)"}
+            title={calmActive ? "Calm mode on — motion stilled" : "Calm mode — still all motion"}
+            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${calmActive ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
           >
-            <Icon name={calm ? "self_improvement" : "motion_photos_on"} className="!text-lg" />
+            <Icon name={calmActive ? "self_improvement" : "motion_photos_on"} className="!text-lg" />
           </button>
         </div>
       </header>
 
       {/* ── One-breath onboarding: what am I even looking at? ── */}
-      {onboardOpen && (
+      {mounted && onboardOpen && (
         <div className="glass-panel mb-4 flex items-start gap-3 rounded-2xl px-4 py-3 text-sm">
           <Icon name="public" className="!text-lg shrink-0" style={{ color: theme.accent }} />
           <p className="text-on-surface-variant">
@@ -699,7 +715,7 @@ export default function Home() {
       {/* ── The hero: a living map of the cast across the world ── */}
       <section className="glass-panel overflow-hidden rounded-3xl p-2.5">
         <div role="region" aria-label="Live map of the cast across the world" className="relative h-[340px] w-full overflow-hidden rounded-2xl ring-1 ring-inset ring-primary/15 sm:h-[440px] lg:h-[540px]">
-          <ElangoMap bots={mapBots} encounters={encounters} focusBotId={watch} accent={theme.primary} dark={theme.mapDark} reduceMotion={calm} onSelectBot={chooseWatch} />
+          <ElangoMap bots={mapBots} encounters={encounters} focusBotId={watch} accent={theme.primary} dark={theme.mapDark} reduceMotion={calmActive} onSelectBot={chooseWatch} />
           <div aria-hidden className="pointer-events-none absolute inset-0 z-[450] rounded-2xl" style={{ boxShadow: `inset 0 0 70px 12px ${theme.vignette}` }} />
         </div>
       </section>
@@ -808,9 +824,9 @@ export default function Home() {
             </div>
             <form onSubmit={send} className="space-y-2">
               <div className="flex items-center gap-2 text-xs text-on-surface-variant">
-                {editingHandle || !handle ? (
+                {!mounted || editingHandle || !handle ? (
                   <input
-                    value={handle}
+                    value={mounted ? handle : ""}
                     onChange={(e) => setHandle(e.target.value)}
                     onBlur={() => setEditingHandle(false)}
                     placeholder="your name"
