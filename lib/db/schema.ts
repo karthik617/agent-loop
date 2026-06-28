@@ -95,6 +95,10 @@ export const worldState = pgTable("world_state", {
   needsHelp: boolean("needs_help").notNull().default(false),
   peril: text("peril"), // why he needs help, when he does
   poll: jsonb("poll").$type<Poll>(), // open "where next?" poll for the city he's heading to (Phase 11)
+  // Phase 23 — a standing belief/resolution distilled by the nightly reflection pass
+  // and injected into the next day's narration, so a character actually grows.
+  belief: text("belief"),
+  beliefDay: integer("belief_day").notNull().default(0), // in-world day the belief was last refreshed
   startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

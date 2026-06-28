@@ -386,6 +386,11 @@ export async function eventsSinceTime(since: Date, limit = 300): Promise<TickEve
     .limit(limit);
 }
 
+/** Store a character's standing belief from the nightly reflection pass (Phase 23). */
+export async function setBelief(botId: string, belief: string, day: number): Promise<void> {
+  await db.update(worldState).set({ belief, beliefDay: day }).where(eq(worldState.botId, botId));
+}
+
 // ---- "where next?" poll + votes (Phase 11) ------------------------------
 
 /** Open/replace the poll for a decision city, clearing any old votes for it. */

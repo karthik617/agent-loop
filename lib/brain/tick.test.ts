@@ -34,6 +34,8 @@ function seed(overrides: Partial<WorldStateRow> = {}): WorldStateRow {
     needsHelp: false,
     peril: null,
     poll: null,
+    belief: null,
+    beliefDay: 0,
     // life FSM + economy/transport (Phase 17)
     lifeState: "TRAVELING",
     dwellUntilTick: 0,

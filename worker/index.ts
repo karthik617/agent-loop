@@ -31,6 +31,7 @@ import {
   setPendingDecision,
   markDecisionRequested,
   clearPendingDecision,
+  setBelief,
 } from "../lib/brain/store";
 import { getAffinities, upsertAffinity, computeStayScore } from "../lib/memory/places";
 import { navigate, type NavigatorInput } from "../lib/organs/navigator";
@@ -63,6 +64,7 @@ import { rememberFact } from "../lib/memory/facts";
 import { cityByName } from "../lib/journey/route";
 import { getLeg } from "../lib/journey/routing";
 import { consolidate } from "../lib/brain/sleep";
+import { reflectBelief } from "../lib/brain/reflect";
 import { gatherSignals, chooseBeat } from "../lib/events/engine";
 import { makeBudget } from "../lib/brain/budget";
 import { renderPostcard } from "../lib/organs/postcard";
@@ -95,6 +97,7 @@ const TICK_CFG: TickConfig = {
 const MOCK_HOUR = process.env.MOCK_HOUR ? Number(process.env.MOCK_HOUR) : null; // force IST hour (tests)
 const VOICE_LIMIT = process.env.VOICE_LIMIT ? Number(process.env.VOICE_LIMIT) : Infinity;
 const SLEEP_IN_WORKER = process.env.SLEEP_IN_WORKER === "1"; // run consolidate at midnight IST
+const REFLECTION_OFFLINE = process.env.REFLECTION_OFFLINE === "1"; // skip nightly per-bot reflection (Phase 23)
 // encounters (Phase 15)
 const ENCOUNTER_RADIUS_KM = Number(process.env.ENCOUNTER_RADIUS_KM ?? 8);
 const ENCOUNTER_COOLDOWN_TICKS = Number(process.env.ENCOUNTER_COOLDOWN_TICKS ?? 20);
@@ -343,7 +346,7 @@ async function tickBot(bot: BotRow | null, inWorldDate: Date, worldTick: number)
     voiceCount += 1;
     narrating.add(botId);
     lastNarrateTickByBot.set(botId, result.next.tickCount);
-    const job = narrate(result, persona, recentLines)
+    const job = narrate(result, persona, recentLines, state.belief)
       .then(async (voice) => {
         if (voice) {
           await attachVoice(event.seq, voice);
@@ -427,7 +430,10 @@ async function runEncounters(snapshots: BotSnapshot[], worldTick: number): Promi
     const rel = findRel(rels, c.a.botId, c.b.botId);
     const kind: RelationKind = rel?.kind ?? "friend";
     const eff = encounterEffect(kind);
-    const line = `${c.a.name} ${eff.verb} ${c.b.name} in ${c.city}.`;
+    // Phase 23 — make the consequence of the meeting visible in the feed.
+    const consequence =
+      eff.bondDelta > 0 ? " They part a little closer than before." : eff.bondDelta < 0 ? " The old chill lingers after." : "";
+    const line = `${c.a.name} ${eff.verb} ${c.b.name} in ${c.city}.${consequence}`;
 
     const event = await recordEncounter({
       botId: c.a.botId,
@@ -620,14 +626,33 @@ async function main() {
     const inWorldDate = nowIST();
     const worldTick = await bumpWorldTick();
 
-    // ---- sleep pass: consolidate the day at real IST midnight (world-level) ----
+    // ---- nightly passes at real IST midnight (world-level), off the hot path ----
     const day = Math.floor(inWorldDate.getTime() / 86400000);
-    if (SLEEP_IN_WORKER && prevDay >= 0 && day > prevDay) {
-      const job = consolidate()
-        .then((r) => console.log(`[worker]   ↳ sleep pass: ${JSON.stringify(r)}`))
-        .catch(() => {})
-        .finally(() => inflight.delete(job));
-      inflight.add(job);
+    if (prevDay >= 0 && day > prevDay) {
+      if (SLEEP_IN_WORKER) {
+        const job = consolidate()
+          .then((r) => console.log(`[worker]   ↳ sleep pass: ${JSON.stringify(r)}`))
+          .catch(() => {})
+          .finally(() => inflight.delete(job));
+        inflight.add(job);
+      }
+      // Phase 23 — each character reflects on the day into a standing belief that
+      // colours tomorrow's narration. One gated LLM call per bot per in-world day.
+      if (!REFLECTION_OFFLINE) {
+        for (const b of await activeBots()) {
+          const persona: Persona = { name: b.name, systemPrompt: b.systemPrompt, voiceModel: b.voiceModel, traits: b.traits };
+          const job = reflectBelief(b.slug, persona)
+            .then(async (belief) => {
+              if (belief) {
+                await setBelief(b.slug, belief, day);
+                console.log(`[worker]   ↳ reflection ${b.slug}: ${belief}`);
+              }
+            })
+            .catch(() => {})
+            .finally(() => inflight.delete(job));
+          inflight.add(job);
+        }
+      }
     }
     prevDay = day;
 

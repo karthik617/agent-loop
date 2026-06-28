@@ -67,7 +67,7 @@ export function modelFor(persona?: Persona | null): string {
 /** The narration prompt for a world tick — grounded in the bot's current life state.
  *  `recentLines` are the bot's last few spoken lines so it doesn't repeat itself
  *  across a long stay (the thing that makes consecutive posts feel robotic). */
-export function narrationPrompt(r: TickResult, recentLines: string[] = []): string {
+export function narrationPrompt(r: TickResult, recentLines: string[] = [], belief?: string | null): string {
   const p = r.perceive;
   const act = r.next?.currentActivity;
   let where: string;
@@ -104,7 +104,9 @@ export function narrationPrompt(r: TickResult, recentLines: string[] = []): stri
   const noRepeat = recentLines.length
     ? ` You recently said: ${recentLines.map((l) => `"${l}"`).join(" then ")}. Do NOT repeat those — notice a NEW detail, or how your mood has shifted since.`
     : "";
-  return `${where}${weather}${clock} It's ${p.partOfDay}, and you feel ${r.decide.mood}.${money} Say something fresh in your own voice about this moment.${noRepeat}`;
+  // a standing belief from last night's reflection (Phase 23) quietly colours the day
+  const conviction = belief ? ` Lately you've come to believe: "${belief}". Let it colour how you see this.` : "";
+  return `${where}${weather}${clock} It's ${p.partOfDay}, and you feel ${r.decide.mood}.${money}${conviction} Say something fresh in your own voice about this moment.${noRepeat}`;
 }
 
 export interface ChatPromptOpts {
@@ -141,10 +143,11 @@ export async function narrate(
   result: TickResult,
   persona?: Persona | null,
   recentLines: string[] = [],
+  belief?: string | null,
 ): Promise<Voice | null> {
   // 140 tokens: enough for a couple of full, unhurried sentences so a life-grounded
   // line (travel, work, money) finishes its thought instead of truncating mid-word.
-  return generate(narrationPrompt(result, recentLines), systemFor(persona), modelFor(persona), { numPredict: 140 });
+  return generate(narrationPrompt(result, recentLines, belief), systemFor(persona), modelFor(persona), { numPredict: 140 });
 }
 
 /** Reply to a viewer's chat message in a bot's voice, grounded in who they are. */
