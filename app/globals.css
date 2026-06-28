@@ -131,6 +131,13 @@ body {
   .pulse-dot { animation: none; }
 }
 
+/* In-app calm mode (Phase 25): still every looping animation regardless of the OS
+   flag, so a viewer can quiet the world on demand. Map glide + gradient are handled
+   in the component (snapped / un-transitioned); this covers the CSS-driven motion. */
+.calm .pulse-ring,
+.calm .pulse-dot { animation: none !important; opacity: 0; }
+.calm .animate-pulse { animation: none !important; }
+
 /* ── Material Symbols icon defaults ─────────────────────────────────────── */
 .material-symbols-outlined {
   font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;

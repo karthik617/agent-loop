@@ -207,6 +207,75 @@ function buildDigest(events: Event[], botId: string, name: string, sinceMs: numb
   return `While you were away, ${name} ${parts.join(", ")}.`;
 }
 
+/** A gentle synthesized ambient bed — no audio assets, off by default (Phase 25). A
+ *  soft low chord fades in when the viewer turns sound on; fades out when off. */
+function useAmbientSound(enabled: boolean) {
+  const ctxRef = useRef<AudioContext | null>(null);
+  const padGainRef = useRef<GainNode | null>(null);
+  useEffect(() => {
+    const existing = ctxRef.current;
+    if (!enabled) {
+      if (existing && padGainRef.current) {
+        padGainRef.current.gain.cancelScheduledValues(existing.currentTime);
+        padGainRef.current.gain.linearRampToValueAtTime(0, existing.currentTime + 0.6);
+      }
+      return;
+    }
+    const Ctx = typeof window !== "undefined" ? window.AudioContext : undefined;
+    if (!Ctx) return;
+    const c = ctxRef.current ?? new Ctx();
+    ctxRef.current = c;
+    if (c.state === "suspended") void c.resume();
+    if (!padGainRef.current) {
+      const g = c.createGain();
+      g.gain.value = 0;
+      g.connect(c.destination);
+      const lp = c.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 460;
+      lp.Q.value = 0.6;
+      lp.connect(g);
+      for (const f of [110, 164.81, 220]) {
+        // A2 · E3 · A3 — an open, restful chord
+        const o = c.createOscillator();
+        o.type = "sine";
+        o.frequency.value = f;
+        o.connect(lp);
+        o.start();
+      }
+      const lfo = c.createOscillator(); // a very slow sway so the pad breathes
+      lfo.frequency.value = 0.05;
+      const lfoGain = c.createGain();
+      lfoGain.gain.value = 90;
+      lfo.connect(lfoGain);
+      lfoGain.connect(lp.frequency);
+      lfo.start();
+      padGainRef.current = g;
+    }
+    const g = padGainRef.current;
+    g.gain.cancelScheduledValues(c.currentTime);
+    g.gain.linearRampToValueAtTime(0.04, c.currentTime + 1.4);
+  }, [enabled]);
+  return ctxRef;
+}
+
+/** A soft, brief bell when a real line lands — barely-there, never a notification ding. */
+function playChime(ctx: AudioContext | null) {
+  if (!ctx || ctx.state !== "running") return;
+  const t = ctx.currentTime;
+  const o = ctx.createOscillator();
+  o.type = "sine";
+  o.frequency.value = 880;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.05, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+  o.connect(g);
+  g.connect(ctx.destination);
+  o.start(t);
+  o.stop(t + 1.7);
+}
+
 export default function Home() {
   const [statesById, setStatesById] = useState<Record<string, State>>({});
   const [bots, setBots] = useState<BotMeta[]>([]);
@@ -230,6 +299,18 @@ export default function Home() {
   const digestDone = useRef(false);
   const [idle, setIdle] = useState(false);
   const [nowTs, setNowTs] = useState(0); // a slow clock so silence can surface an ambient line
+
+  // calm mode: still all looping motion, regardless of the OS flag (Phase 25). Defaults
+  // on when the OS already asks for reduced motion.
+  const [calm, setCalm] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const saved = localStorage.getItem("elango_calm");
+    if (saved != null) return saved === "1";
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  });
+  const [sound, setSound] = useState(() => typeof window !== "undefined" && localStorage.getItem("elango_sound") === "1");
+  const audioCtx = useAmbientSound(sound);
+  const lastChimeSeq = useRef(-1);
 
   const [handle, setHandle] = useState<string>(() =>
     typeof window !== "undefined" ? localStorage.getItem("elango_handle") || "" : "",
@@ -358,6 +439,19 @@ export default function Home() {
   const latest = feed[0];
   const realMoments = useMemo(() => feed.filter(isRealMoment), [feed]);
 
+  // a soft chime when a genuinely new line lands (only with sound on; not on first load)
+  useEffect(() => {
+    const top = realMoments[0]?.seq ?? -1;
+    if (lastChimeSeq.current < 0) {
+      lastChimeSeq.current = top;
+      return;
+    }
+    if (top > lastChimeSeq.current) {
+      lastChimeSeq.current = top;
+      if (sound) playChime(audioCtx.current);
+    }
+  }, [realMoments, sound, audioCtx]);
+
   // who the UI centres on: your chosen character, else the freshest real moment, else
   // the first bot awake. This is what makes the cold load open on something alive.
   const cast = Object.values(statesById);
@@ -432,6 +526,30 @@ export default function Home() {
     localStorage.setItem("elango_onboarded", "1");
   }
 
+  function toggleCalm() {
+    setCalm((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("elango_calm", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
+  function toggleSound() {
+    setSound((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem("elango_sound", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
   async function vote(city: string) {
     localStorage.setItem("elango_handle", handle);
     await fetch("/api/vote", {
@@ -473,7 +591,7 @@ export default function Home() {
 
   return (
     <main
-      className="mx-auto min-h-dvh max-w-5xl px-4 py-6 text-on-surface sm:px-6 sm:py-10"
+      className={`mx-auto min-h-dvh max-w-5xl px-4 py-6 text-on-surface sm:px-6 sm:py-10${calm ? " calm" : ""}`}
       style={
         {
           "--color-primary": theme.primary,
@@ -486,11 +604,11 @@ export default function Home() {
           "--color-outline-variant": theme.outlineVariant,
           "--c-glass-bg": theme.glassBg,
           "--c-glass-border": theme.glassBorder,
-          transition: "color 3s ease",
+          transition: calm ? "none" : "color 3s ease",
         } as React.CSSProperties
       }
     >
-      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: "background 3s ease" }} />
+      <div aria-hidden className="fixed inset-0 -z-10" style={{ background: theme.background, transition: calm ? "none" : "background 3s ease" }} />
 
       {/* ── Header: just the world's name + its clock. Nothing to monitor. ── */}
       <header className="mb-6 flex items-center justify-between gap-3">
@@ -505,11 +623,31 @@ export default function Home() {
             </span>
           )}
         </h1>
-        {!connected && (
-          <span className="flex shrink-0 items-center gap-1.5 font-mono text-xs text-on-surface-variant">
-            <Icon name="cloud_off" className="!text-sm" /> reconnecting…
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-1">
+          {!connected && (
+            <span className="mr-1 flex items-center gap-1.5 font-mono text-xs text-on-surface-variant">
+              <Icon name="cloud_off" className="!text-sm" /> reconnecting…
+            </span>
+          )}
+          <button
+            onClick={toggleSound}
+            aria-pressed={sound}
+            aria-label={sound ? "Mute ambient sound" : "Play ambient sound"}
+            title={sound ? "Mute ambient sound" : "Play ambient sound"}
+            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${sound ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
+          >
+            <Icon name={sound ? "volume_up" : "volume_off"} className="!text-lg" />
+          </button>
+          <button
+            onClick={toggleCalm}
+            aria-pressed={calm}
+            aria-label={calm ? "Turn off calm mode" : "Turn on calm mode (reduce motion)"}
+            title={calm ? "Calm mode on — motion stilled" : "Calm mode — still all motion"}
+            className={`grid h-9 w-9 place-items-center rounded-full border transition-colors ${calm ? "border-primary/50 text-primary" : "border-outline-variant/50 text-on-surface-variant hover:text-on-surface"}`}
+          >
+            <Icon name={calm ? "self_improvement" : "motion_photos_on"} className="!text-lg" />
+          </button>
+        </div>
       </header>
 
       {/* ── One-breath onboarding: what am I even looking at? ── */}
@@ -561,7 +699,7 @@ export default function Home() {
       {/* ── The hero: a living map of the cast across the world ── */}
       <section className="glass-panel overflow-hidden rounded-3xl p-2.5">
         <div role="region" aria-label="Live map of the cast across the world" className="relative h-[340px] w-full overflow-hidden rounded-2xl ring-1 ring-inset ring-primary/15 sm:h-[440px] lg:h-[540px]">
-          <ElangoMap bots={mapBots} encounters={encounters} focusBotId={watch} accent={theme.primary} dark={theme.mapDark} onSelectBot={chooseWatch} />
+          <ElangoMap bots={mapBots} encounters={encounters} focusBotId={watch} accent={theme.primary} dark={theme.mapDark} reduceMotion={calm} onSelectBot={chooseWatch} />
           <div aria-hidden className="pointer-events-none absolute inset-0 z-[450] rounded-2xl" style={{ boxShadow: `inset 0 0 70px 12px ${theme.vignette}` }} />
         </div>
       </section>
@@ -629,6 +767,7 @@ export default function Home() {
                   key={s.botId}
                   onClick={() => chooseWatch(s.botId)}
                   aria-pressed={active}
+                  aria-label={`Watch ${m.name}, in ${whereLabel(s)}, feeling ${s.mood}`}
                   title={`${m.name} · ${whereLabel(s)} · ${s.mood}`}
                   className={`flex shrink-0 items-center gap-2 rounded-full border py-1.5 pl-1.5 pr-3 text-sm transition-colors ${active ? "border-primary bg-primary/10" : "border-outline-variant/50 hover:border-primary/50"}`}
                 >
@@ -655,7 +794,7 @@ export default function Home() {
                 {onlyWatched ? `only ${watchName} ✕` : `only ${watchName}`}
               </button>
             </h2>
-            <ul className="no-scrollbar max-h-[560px] space-y-2 overflow-y-auto pr-1">
+            <ul role="log" aria-live="polite" aria-relevant="additions" aria-label="World feed" className="no-scrollbar max-h-[560px] space-y-2 overflow-y-auto pr-1">
               {visibleFeed.map((e) => (
                 <FeedRow key={e.seq} e={e} meta={meta} />
               ))}

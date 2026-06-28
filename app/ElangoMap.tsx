@@ -9,7 +9,7 @@ import "leaflet/dist/leaflet.css";
  *  *glides* across the map between ticks instead of teleporting. A fish tank is calm
  *  because the fish move smoothly — this is the only ambient motion that earns its
  *  keep (Phase 20). Honours prefers-reduced-motion by snapping instantly. */
-function useGlide(targets: BotMarker[]): BotMarker[] {
+function useGlide(targets: BotMarker[], reduceMotion = false): BotMarker[] {
   const [disp, setDisp] = useState<BotMarker[]>(targets);
   // last drawn position per bot, preserved across effect runs so a mid-glide target
   // change keeps easing from where the marker currently is (no snap).
@@ -17,8 +17,9 @@ function useGlide(targets: BotMarker[]): BotMarker[] {
 
   useEffect(() => {
     const reduce =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      reduceMotion ||
+      (typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
     let raf = 0;
     const step = () => {
       let moving = false;
@@ -48,7 +49,7 @@ function useGlide(targets: BotMarker[]): BotMarker[] {
     return () => {
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [targets]);
+  }, [targets, reduceMotion]);
 
   return disp;
 }
@@ -116,6 +117,7 @@ export default function ElangoMap({
   focusBotId = null,
   accent = "#57f1db",
   dark = true,
+  reduceMotion = false,
   onSelectBot,
 }: {
   bots: BotMarker[];
@@ -123,10 +125,11 @@ export default function ElangoMap({
   focusBotId?: string | null;
   accent?: string;
   dark?: boolean;
+  reduceMotion?: boolean;
   onSelectBot?: (botId: string | null) => void;
 }) {
   const [route, setRoute] = useState<RouteData>({ cities: [], legs: [] });
-  const glided = useGlide(bots); // markers glide smoothly; framing/icons still key off `bots`
+  const glided = useGlide(bots, reduceMotion); // markers glide smoothly; framing/icons still key off `bots`
 
   useEffect(() => {
     const load = () =>
