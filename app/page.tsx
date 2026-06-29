@@ -458,7 +458,10 @@ export default function Home() {
   // who the UI centres on: your chosen character, else the freshest real moment, else
   // the first bot awake. This is what makes the cold load open on something alive.
   const cast = Object.values(statesById);
-  const watch = watchId ?? realMoments[0]?.botId ?? cast[0]?.botId ?? "elango";
+  // `watchId` comes from localStorage, so ignore it until mounted — otherwise the
+  // first client render (with a stored pick) diverges from SSR's default and React
+  // throws a hydration mismatch. Same `mounted` gate as calm/sound/handle above.
+  const watch = (mounted ? watchId : null) ?? realMoments[0]?.botId ?? cast[0]?.botId ?? "elango";
   const watchState = statesById[watch] ?? null;
   const watchName = meta(watch).name;
 
