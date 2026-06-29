@@ -25,7 +25,6 @@ function input(overrides: Partial<NavigatorInput> = {}): NavigatorInput {
     candidateCities: ["Madurai", "Bengaluru", "Mumbai"],
     affinityByCity: {},
     pulls: [],
-    votedTarget: null,
     questTarget: null,
     nowTick: 5,
     ...overrides,
@@ -48,12 +47,6 @@ describe("navigator (offline fallback)", () => {
     expect(d.targetCity).not.toBe("Chennai");
     expect(["walk", "bus", "train", "flight", "boat"]).toContain(d.transport);
     expect(d.model).toBe("fallback");
-  });
-
-  it("honours the audience vote in the fallback steering", async () => {
-    const d = await navigate(input({ wallet: 300, votedTarget: "Madurai" }));
-    expect(d.action).toBe("travel");
-    expect(d.targetCity).toBe("Madurai");
   });
 
   it("avoids returning to a place it didn't love", async () => {

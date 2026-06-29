@@ -336,16 +336,6 @@ export default function Home() {
   const [sending, setSending] = useState(false);
 
   const [me, setMe] = useState<{ handle: string; bond: string; summary: string; follows?: string | null; nickname?: string | null } | null>(null);
-  const [poll, setPoll] = useState<{
-    forCity: string;
-    candidates: { city: string; pitch: string; votes: number; source?: string }[];
-  } | null>(null);
-
-  const loadPoll = () =>
-    fetch("/api/poll")
-      .then((r) => r.json())
-      .then((d) => setPoll(d.poll))
-      .catch(() => {});
 
   useEffect(() => {
     fetch("/api/session").catch(() => {});
@@ -367,9 +357,6 @@ export default function Home() {
         }
       })
       .catch(() => {});
-    loadPoll();
-    const id = setInterval(loadPoll, 4000);
-    return () => clearInterval(id);
   }, []);
 
   // idle → let the world rest in your periphery: dim the chrome, keep the map calm.
@@ -564,16 +551,6 @@ export default function Home() {
       }
       return next;
     });
-  }
-
-  async function vote(city: string) {
-    localStorage.setItem("elango_handle", handle);
-    await fetch("/api/vote", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ city, handle }),
-    }).catch(() => {});
-    loadPoll();
   }
 
   async function send(e: React.FormEvent<HTMLFormElement>) {
@@ -864,32 +841,12 @@ export default function Home() {
             className="inline-flex items-center gap-1.5 rounded-full border border-outline-variant/60 px-4 py-2 text-sm text-on-surface-variant transition-colors hover:border-primary/50 hover:text-on-surface"
           >
             <Icon name={view === "more" ? "expand_less" : "expand_more"} className="!text-base" />
-            {view === "more" ? "Less" : "More — the whole cast, votes & the director"}
+            {view === "more" ? "Less" : "More — the whole cast & the director"}
           </button>
         </div>
 
         {view === "more" && (
           <div className="mt-4 space-y-4">
-            {/* viewer-steered route poll (demoted from the default view) */}
-            {poll && poll.candidates.length > 0 && (
-              <section className="rounded-2xl glass-panel border-primary/30 p-4">
-                <div className="mb-3 flex flex-wrap items-center gap-1.5 text-sm font-medium text-primary">
-                  <Icon name="how_to_vote" className="!text-lg" /> Where to after {poll.forCity}?
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {poll.candidates.map((c) => (
-                    <button key={c.city} onClick={() => vote(c.city)} className="rounded-xl border border-outline-variant bg-surface-container/60 p-3 text-left transition-colors hover:border-primary">
-                      <div className="flex items-baseline justify-between gap-1">
-                        <span className="font-medium text-on-surface">{c.city}</span>
-                        <span className="flex shrink-0 items-center gap-0.5 font-mono text-xs tabular-nums text-primary">{c.votes} <Icon name="arrow_drop_up" className="!text-base" /></span>
-                      </div>
-                      <p className="mt-1 text-xs leading-snug text-on-surface-variant">{c.pitch}</p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
             {/* the whole cast in detail */}
             <section className="rounded-2xl glass-panel p-4">
               <h2 className="mb-3 flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-widest text-on-surface-variant">

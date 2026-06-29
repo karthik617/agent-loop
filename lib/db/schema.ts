@@ -94,7 +94,6 @@ export const worldState = pgTable("world_state", {
   pendingRideKm: real("pending_ride_km").notNull().default(0), // a funded bus ride
   needsHelp: boolean("needs_help").notNull().default(false),
   peril: text("peril"), // why he needs help, when he does
-  poll: jsonb("poll").$type<Poll>(), // open "where next?" poll for the city he's heading to (Phase 11)
   // Phase 23 — a standing belief/resolution distilled by the nightly reflection pass
   // and injected into the next day's narration, so a character actually grows.
   belief: text("belief"),
@@ -314,22 +313,6 @@ export interface BeatRef {
   key: string;
   tick: number;
 }
-
-/** A "where should Elango go next?" poll the audience votes on (Phase 11). */
-export interface Poll {
-  forCity: string; // the decision is made when he arrives here
-  candidates: { city: string; pitch: string; source?: GenSource }[]; // LLM-pitched nearby options
-  openedTick: number;
-}
-
-/** One viewer vote for a destination (tallied per poll). */
-export const pollVote = pgTable("poll_vote", {
-  id: bigserial("id", { mode: "number" }).primaryKey(),
-  forCity: text("for_city").notNull(),
-  city: text("city").notNull(),
-  sessionId: text("session_id").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
 
 export type WorldStateRow = typeof worldState.$inferSelect;
 export type TickEventRow = typeof tickEvent.$inferSelect;

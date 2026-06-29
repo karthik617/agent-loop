@@ -43,7 +43,6 @@ export interface NavigatorInput {
   candidateCities: string[]; // nearby options the worker offered (already novelty-filtered)
   affinityByCity: Record<string, { affinity: number; visitCount: number; memory?: string | null }>;
   pulls: { name: string; city: string; kind: string; bond: number }[]; // relationships worth weighing
-  votedTarget?: string | null;
   questTarget?: string | null;
   nowTick: number; // the bot's tickCount when the decision was requested (staleness stamp)
 }
@@ -239,7 +238,6 @@ function fallbackDecision(input: NavigatorInput): PendingDecision {
     return { action: "work", reason: "Funds are low — best to earn a little before moving on.", ...base };
   }
   const target = chooseNextDestination(input.fromCity, {
-    votedTarget: input.votedTarget,
     questTarget: input.questTarget,
     visited: input.visited,
     seed: input.nowTick,

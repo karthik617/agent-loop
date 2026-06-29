@@ -3,7 +3,6 @@ import { db, sql } from "../db";
 import {
   worldState,
   tickEvent,
-  pollVote,
   type WorldStateRow,
   type TickEventRow,
   type Voice,
@@ -16,7 +15,6 @@ import {
   type Hands,
   type Dreams,
   type Eyes,
-  type Poll,
   type Quest,
   type PendingDecision,
 } from "../db/schema";
@@ -389,48 +387,6 @@ export async function eventsSinceTime(since: Date, limit = 300): Promise<TickEve
 /** Store a character's standing belief from the nightly reflection pass (Phase 23). */
 export async function setBelief(botId: string, belief: string, day: number): Promise<void> {
   await db.update(worldState).set({ belief, beliefDay: day }).where(eq(worldState.botId, botId));
-}
-
-// ---- "where next?" poll + votes (Phase 11) ------------------------------
-
-/** Open/replace the poll for a decision city, clearing any old votes for it. */
-export async function setPoll(botId: string, poll: Poll): Promise<void> {
-  await db.delete(pollVote).where(eq(pollVote.forCity, poll.forCity));
-  await db.update(worldState).set({ poll }).where(eq(worldState.botId, botId));
-}
-
-/** Update only the poll's pitches (preserve forCity/votes) once the LLM lands. */
-export async function enrichPoll(
-  botId: string,
-  forCity: string,
-  candidates: Poll["candidates"],
-): Promise<void> {
-  const s = await currentState(botId);
-  if (!s?.poll || s.poll.forCity !== forCity) return; // poll moved on; drop the late enrichment
-  await db
-    .update(worldState)
-    .set({ poll: { ...s.poll, candidates } })
-    .where(eq(worldState.botId, botId));
-}
-
-export async function addVote(forCity: string, city: string, sessionId: string): Promise<void> {
-  await db.insert(pollVote).values({ forCity, city, sessionId });
-}
-
-/** Vote tallies for a decision city, highest first. */
-export async function tally(forCity: string): Promise<{ city: string; votes: number }[]> {
-  const rows = (await sql`
-    SELECT city, count(*)::int AS votes
-    FROM poll_vote WHERE for_city = ${forCity}
-    GROUP BY city ORDER BY votes DESC
-  `) as unknown as { city: string; votes: number }[];
-  return rows;
-}
-
-/** The destination currently winning the vote for `forCity`, or null. */
-export async function topVote(forCity: string): Promise<string | null> {
-  const t = await tally(forCity);
-  return t.length && t[0].votes > 0 ? t[0].city : null;
 }
 
 export async function currentState(botId: string = DEFAULT_BOT): Promise<WorldStateRow | null> {

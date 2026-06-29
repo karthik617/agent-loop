@@ -28,20 +28,6 @@ describe("chooseNextDestination", () => {
     expect(next).toBe("Madurai");
   });
 
-  it("lets the audience vote override quest and proximity (Phase 11)", () => {
-    const next = chooseNextDestination("Chennai", {
-      votedTarget: "Tokyo",
-      questTarget: "Madurai", // a quest is active…
-      visited: [],
-    });
-    expect(next).toBe("Tokyo"); // …but the vote wins
-  });
-
-  it("ignores an invalid voted target and falls back", () => {
-    const next = chooseNextDestination("Chennai", { votedTarget: "Atlantis", questTarget: "Madurai" });
-    expect(next).toBe("Madurai");
-  });
-
   it("never picks the city it's already in", () => {
     const next = chooseNextDestination("Chennai", { visited: [] });
     expect(next).not.toBe("Chennai");
@@ -72,7 +58,7 @@ describe("global city pool (Phase 16)", () => {
   });
 });
 
-describe("nearestCandidates (the poll options)", () => {
+describe("nearestCandidates (the navigator's options)", () => {
   it("offers k nearby cities, never the current one", () => {
     const cands = nearestCandidates("Chennai", { visited: [], k: 3 });
     expect(cands).toHaveLength(3);
@@ -80,7 +66,7 @@ describe("nearestCandidates (the poll options)", () => {
     cands.forEach((c) => expect(CITIES.some((x) => x.name === c)).toBe(true));
   });
 
-  it("always includes an active quest target so it can be voted up", () => {
+  it("always includes an active quest target so it stays reachable", () => {
     const cands = nearestCandidates("Chennai", { visited: [], questTarget: "Tokyo", k: 3 });
     expect(cands).toContain("Tokyo");
   });

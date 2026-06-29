@@ -26,7 +26,6 @@ function dislikedRevisit(city: string, aff?: Record<string, CityAffinity>): bool
 export function chooseNextDestination(
   fromCity: string,
   opts: {
-    votedTarget?: string | null;
     questTarget?: string | null;
     visited?: string[];
     seed?: number;
@@ -37,22 +36,18 @@ export function chooseNextDestination(
   let candidates = CITIES.filter((c) => c.name !== fromCity);
   if (!candidates.length) return fromCity;
 
-  // 1. the audience decides: a destination the viewers voted for wins outright
-  const voted = opts.votedTarget;
-  if (voted && voted !== fromCity && cityByName(voted)) return voted;
-
-  // 2. otherwise honour a quest/detour if its target is real and elsewhere
+  // 1. honour a quest/detour if its target is real and elsewhere
   const target = opts.questTarget;
   if (target && target !== fromCity && cityByName(target)) return target;
 
-  // 3. drop lukewarm revisits entirely — but never strand the bot with no options
+  // 2. drop lukewarm revisits entirely — but never strand the bot with no options
   const aff = opts.affinityByCity;
   if (aff) {
     const fresh = candidates.filter((c) => !dislikedRevisit(c.name, aff));
     if (fresh.length) candidates = fresh;
   }
 
-  // 4. prefer nearer cities, and novel ones (freshness), nudged by how much a
+  // 3. prefer nearer cities, and novel ones (freshness), nudged by how much a
   // loved place still calls. A FIXED proximity scale keeps nearby cities strongly
   // preferred on a worldwide map — bots tour a region step by step.
   const visited = opts.visited ?? [];
@@ -76,8 +71,8 @@ export function chooseNextDestination(
 }
 
 /**
- * The nearby options to put to a vote when Elango reaches `forCity`: the closest
- * fresh cities, plus an active quest target (so the audience can vote it up too).
+ * The nearby options to offer the navigator when Elango reaches `forCity`: the
+ * closest fresh cities, plus an active quest target (so it stays reachable).
  */
 export function nearestCandidates(
   forCity: string,
